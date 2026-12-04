@@ -834,6 +834,24 @@ async function loadAdminConfigFromFirestore(): Promise<any | null> {
  * Firestore is the persistent source; local memory/disk is the fallback.
  * Uses the same "orders" collection already written by the Android client.
  */
+// Render's free-tier disk is EPHEMERAL: globalPaymentRequestsMap + the local
+// state file are wiped on every restart/redeploy. Writing each payment request
+// straight to Firestore too means it survives even if the server restarts
+// before an admin ever opens the Payments tab.
+async function savePaymentRequestToFirestore(record: any): Promise<boolean> {
+  try {
+    if (!record || !record.id) return false;
+    const firebaseApp = getFirebaseAdminApp();
+    if (!firebaseApp) return false;
+    const firestore = getAdminFirestore(firebaseApp);
+    await firestore.collection('payment_requests').doc(String(record.id)).set(record, { merge: true });
+    return true;
+  } catch (err) {
+    console.warn('savePaymentRequestToFirestore failed (non-fatal):', err);
+    return false;
+  }
+}
+
 async function saveOrdersToFirestore(orders: any[] = globalOrders): Promise<boolean> {
   try {
     const firebaseApp = getFirebaseAdminApp();
@@ -2499,6 +2517,7 @@ app.post('/api/payment/submit', (req, res) => {
     };
 
     globalPaymentRequestsMap[reqId] = paymentRecord;
+    savePaymentRequestToFirestore(paymentRecord).catch(() => {});
 
     if (autoApproved) {
       if (!globalUsersMap[userMemberId]) {
