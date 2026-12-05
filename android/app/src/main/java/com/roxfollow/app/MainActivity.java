@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(UnityAdsPlugin.class);
+        registerPlugin(AppVersionPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Prevent a white WebView flash before the existing React loader appears.

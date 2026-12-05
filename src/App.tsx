@@ -28,6 +28,7 @@ import {
   updateUserOnFirestore,
   updateOrderStatus
 } from './utils/storage';
+import { syncRealAppVersionFromNative } from './utils/nativeAppVersion';
 import { DEFAULT_ADMIN_CONFIG } from './utils/defaultAdminConfig';
 import { fetchSmmOrderStatus, isSmmPanelConnected, mapSmmStatus, getUserVisibleStatus } from './utils/smmService';
 import { db } from './lib/firebase';
@@ -229,6 +230,12 @@ export function App() {
 
   // Real-Time Server & Firebase Firestore Sync across all devices
   useEffect(() => {
+    // Ask the native Android layer what APK version is ACTUALLY installed, so the
+    // force-update screen is based on real data instead of a hardcoded JS constant
+    // (which previously made every build, old or brand-new, report the same
+    // version and get stuck on the update screen even right after updating).
+    syncRealAppVersionFromNative();
+
     // 0. Auto-Restore Check for fresh reinstalls & clear cache
     initAutoDeviceRestore().then((res) => {
       if (res.restored && res.memberId) {
@@ -656,7 +663,11 @@ export function App() {
   // Save State updates to LocalStorage & broadcast
   const handleUpdateAdminConfig = (newConfig: AdminConfig) => {
     setAdminConfig(newConfig);
-    saveAdminConfig(newConfig, verifiedAdminPassword);
+    saveAdminConfig(newConfig, verifiedAdminPassword).then((ok) => {
+      if (!ok) {
+        handleShowToast('⚠️ Save failed — check internet connection and try again');
+      }
+    });
   };
 
   const handleUpdateOrders = (newOrders: Order[]) => {

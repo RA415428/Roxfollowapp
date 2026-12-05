@@ -192,7 +192,7 @@ export function loadAdminConfig(): AdminConfig {
   return sanitizeAdminConfig(DEFAULT_ADMIN_CONFIG);
 }
 
-export function saveAdminConfig(config: AdminConfig, currentAdminPassword?: string): void {
+export async function saveAdminConfig(config: AdminConfig, currentAdminPassword?: string): Promise<boolean> {
   try {
     const configToSave: AdminConfig = {
       ...config,
@@ -213,16 +213,47 @@ export function saveAdminConfig(config: AdminConfig, currentAdminPassword?: stri
 
     localStorage.setItem(ADMIN_CONFIG_KEY, JSON.stringify(configToSave));
     window.dispatchEvent(new Event('instaboost_config_updated'));
+
     // Sync to Express Server ONLY (password-protected). Direct Firestore writes
     // to config/global were removed on purpose: anyone with the Firebase SDK keys
     // could otherwise overwrite admin settings without ever knowing the password.
-    fetch(getApiUrl('/api/config'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...configToSave, currentAdminPassword })
-    }).catch(() => {});
+    //
+    // This used to be fire-and-forget (.catch(() => {})): if the request failed
+    // (flaky mobile data, or the Render free server waking up from sleep and
+    // timing out), the server/Firestore copy was silently never updated, while
+    // the admin's own screen already showed the new value from localStorage.
+    // Minutes later a routine background sync would pull the server's still-OLD
+    // value and overwrite the screen with it, which looked exactly like the
+    // setting "reverting on its own". We now await the request, retry once, and
+    // tell the caller whether it truly saved.
+    const attemptSave = async (): Promise<boolean> => {
+      try {
+        const res = await fetch(getApiUrl('/api/config'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...configToSave, currentAdminPassword })
+        });
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => null);
+        return !!(data && data.success);
+      } catch {
+        return false;
+      }
+    };
+
+    let ok = await attemptSave();
+    if (!ok) {
+      // Give a cold-starting Render server a few seconds, then try once more.
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      ok = await attemptSave();
+    }
+    if (!ok) {
+      console.error('Failed to save admin config to server after retry (settings may later revert to the old value).');
+    }
+    return ok;
   } catch (err) {
     console.error('Failed to save admin config:', err);
+    return false;
   }
 }
 
@@ -2070,20 +2101,13 @@ export async function checkAndAutoClaimReferral(currentMemberId: string): Promis
       pendingRef = localStorage.getItem('pending_referrer_id') || '';
     }
 
-    // 3. Check IP-based trace from server (Deferred Deep Link matching)
-    if (!pendingRef) {
-      try {
-        const traceRes = await fetch(getApiUrl('/api/referral/check-trace'), { cache: 'no-store' });
-        if (traceRes.ok) {
-          const traceData = await traceRes.json();
-          if (traceData && traceData.hasTrace && traceData.referrerMemberId) {
-            pendingRef = String(traceData.referrerMemberId).trim().replace(/^#+/, '');
-          }
-        }
-      } catch (e) {
-        // ignore
-      }
-    }
+    // NOTE: The old "Step 3" IP-based trace auto-claim was removed on purpose.
+    // It matched a new installer to a referrer purely by shared public IP address.
+    // On Indian mobile networks (Jio/Airtel/Vi) thousands of unrelated users share
+    // the same carrier IP via CGNAT, so this was silently granting referral bonus
+    // coins to brand-new users who never entered any referral code at all.
+    // Referral bonus now only triggers via an explicit code entry or a genuine
+    // ?ref=... deep link (Steps 1 & 2 above).
 
     if (!pendingRef || pendingRef === currentMemberId) {
       return { claimed: false };
