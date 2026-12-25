@@ -262,6 +262,10 @@ export interface PaymentSettings {
   qrCodeUrl?: string;
   autoApproveUtr?: boolean;
   instructionText?: string;
+  // When true, every QR is generated with a unique per-request amount (a few
+  // extra paise) and the server auto-detects the matching FamPay payment-received
+  // email, so the user never has to type a UTR number at all.
+  famPayAutoDetect?: boolean;
 }
 
 export interface PaymentRequest {
@@ -276,6 +280,11 @@ export interface PaymentRequest {
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   createdAt: string;
   timestamp: number;
+  // FamPay auto-detect fields (only set when famPayAutoDetect is used for this request)
+  baseAmount?: number;       // the real package price before the unique-offset was added
+  uniqueAmount?: number;     // the exact amount shown on this request's QR code
+  reservedUntil?: number;    // epoch ms after which this uniqueAmount can be reused by another request
+  autoDetected?: boolean;    // true once auto-approved via a matched FamPay email
 }
 
 export interface BranchSettings {

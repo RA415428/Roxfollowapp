@@ -9,6 +9,8 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { DEFAULT_ADMIN_CONFIG } from './src/utils/defaultAdminConfig';
+import { ImapFlow } from 'imapflow';
+import { simpleParser } from 'mailparser';
 
 const app = express();
 const PORT = 3000;
@@ -79,6 +81,9 @@ let globalUsersMap: Record<string, any> = {
 };
 let globalActivityLogs: any[] = [];
 let globalPaymentRequestsMap: Record<string, any> = {};
+// FamPay auto-detect: transaction IDs already matched/processed, so we never
+// credit the same incoming email twice (persisted to Firestore, reloaded at boot).
+const globalProcessedFamPayTxnIds = new Set<string>();
 let globalConnectedInstagramAccounts: Record<string, any> = {};
 let globalReferralTracesMap: Record<string, { referrerMemberId: string; timestamp: number; ip: string }> = {};
 let globalReferralsMap: Record<string, any> = {};
@@ -849,6 +854,250 @@ async function savePaymentRequestToFirestore(record: any): Promise<boolean> {
   } catch (err) {
     console.warn('savePaymentRequestToFirestore failed (non-fatal):', err);
     return false;
+  }
+}
+
+// ============================================================
+// FAMPAY AUTO-DETECT (unique-amount QR + Gmail email matching)
+// ============================================================
+//
+// How this works, end to end:
+// 1. When the user opens the QR screen, the client calls POST /api/payment/reserve-qr.
+//    That picks a small, currently-unused paise offset (e.g. +0.07) for this exact
+//    package price, so this one request's QR amount (e.g. ₹30.07) is unique among
+//    every OTHER pending request for the same ₹30 price right now.
+// 2. The user scans that QR and pays — the amount is baked into the QR, so most UPI
+//    apps don't even let them edit it.
+// 3. FamPay emails the merchant's Gmail inbox "You have successfully received ₹30.07
+//    ... UTR : ...". pollFamPayInbox() reads that inbox every 30s, and matches the
+//    exact amount back to the one pending request that reserved it — no UTR typing,
+//    no manual admin check needed for the common case.
+// 4. If an amount can't be matched to exactly one pending request (none pending, or
+//    — should never happen given the reservation above — more than one), nothing is
+//    auto-approved. The payment is logged to the fampay_unmatched_payments Firestore
+//    collection so the admin can still find and credit it manually. We never guess.
+
+// Finds a free +0.01..+0.99 paise offset for this exact base price, by looking at
+// every currently-PENDING, not-yet-expired request that already reserved one for the
+// same price. Returns null only in the practically-impossible case that all 99 slots
+// for this exact price are reserved at the same moment.
+function reserveUniqueFamPayAmount(baseAmount: number): number | null {
+  const roundedBase = Math.round(baseAmount * 100) / 100;
+  const now = Date.now();
+  const usedOffsets = new Set<number>();
+
+  for (const req of Object.values(globalPaymentRequestsMap) as any[]) {
+    if (!req || req.status !== 'PENDING') continue;
+    if (typeof req.uniqueAmount !== 'number' || typeof req.baseAmount !== 'number') continue;
+    if (req.reservedUntil && req.reservedUntil < now) continue; // expired reservation, ignore
+    if (Math.round(req.baseAmount * 100) / 100 !== roundedBase) continue;
+
+    const offset = Math.round((req.uniqueAmount - req.baseAmount) * 100);
+    if (offset >= 1 && offset <= 99) usedOffsets.add(offset);
+  }
+
+  const available: number[] = [];
+  for (let o = 1; o <= 99; o++) {
+    if (!usedOffsets.has(o)) available.push(o);
+  }
+  if (available.length === 0) return null;
+
+  const pick = available[Math.floor(Math.random() * available.length)];
+  return Math.round((roundedBase + pick / 100) * 100) / 100;
+}
+
+async function loadProcessedFamPayTxnIdsFromFirestore(): Promise<void> {
+  try {
+    const firebaseApp = getFirebaseAdminApp();
+    if (!firebaseApp) return;
+    const firestore = getAdminFirestore(firebaseApp);
+    const snap = await firestore.collection('fampay_processed_emails').get();
+    snap.forEach((doc) => globalProcessedFamPayTxnIds.add(doc.id));
+    console.log(`[FAMPAY] Loaded ${globalProcessedFamPayTxnIds.size} previously processed transaction IDs from Firestore.`);
+  } catch (err) {
+    console.warn('[FAMPAY] Failed to load processed transaction IDs from Firestore:', err);
+  }
+}
+
+async function markFamPayTxnProcessed(txnId: string, details: any): Promise<void> {
+  globalProcessedFamPayTxnIds.add(txnId);
+  try {
+    const firebaseApp = getFirebaseAdminApp();
+    if (!firebaseApp) return;
+    const firestore = getAdminFirestore(firebaseApp);
+    await firestore.collection('fampay_processed_emails').doc(txnId).set({ ...details, processedAt: Date.now() }, { merge: true });
+  } catch (err) {
+    console.warn('[FAMPAY] Failed to persist processed transaction ID:', err);
+  }
+}
+
+async function logUnmatchedFamPayPayment(details: any): Promise<void> {
+  try {
+    const firebaseApp = getFirebaseAdminApp();
+    if (!firebaseApp) return;
+    const firestore = getAdminFirestore(firebaseApp);
+    const docId = String(details.transactionId || `unknown_${Date.now()}`);
+    await firestore.collection('fampay_unmatched_payments').doc(docId).set({ ...details, loggedAt: Date.now() }, { merge: true });
+    console.warn('[FAMPAY] Unmatched incoming payment logged for manual review:', details);
+  } catch (err) {
+    console.warn('[FAMPAY] Failed to log unmatched payment:', err);
+  }
+}
+
+// Parses a FamPay "payment received" email body (plain text) for the amount, UTR
+// number and FamPay's own transaction ID. Returns null for anything that doesn't
+// look like one of these emails, so unrelated mail is safely ignored.
+function parseFamPayEmailText(text: string): { amount: number; utr: string; transactionId: string; senderUpi: string } | null {
+  if (!text || !/successfully received/i.test(text)) return null;
+
+  // Matches the amount right after the word "received" specifically, so this never
+  // accidentally grabs the later "Updated Balance : ₹..." figure instead.
+  const amountMatch = text.match(/received[\s\S]{0,20}?₹\s*([\d,]+\.?\d*)/i);
+  const utrMatch = text.match(/UTR\s*:\s*(\d+)/i);
+  const txnMatch = text.match(/Transaction ID\s*:\s*(\S+)/i);
+  const fromMatch = text.match(/from\s+([\w.\-]+@[\w.\-]+)/i);
+
+  if (!amountMatch || !utrMatch || !txnMatch) return null;
+
+  const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
+  if (!amount || isNaN(amount)) return null;
+
+  return {
+    amount: Math.round(amount * 100) / 100,
+    utr: utrMatch[1].trim(),
+    transactionId: txnMatch[1].trim(),
+    senderUpi: fromMatch ? fromMatch[1].trim() : ''
+  };
+}
+
+// Credits coins exactly like the existing manual-approve path does, but triggered
+// automatically from a matched FamPay email instead of an admin click.
+async function creditCoinsForFamPayPayment(payReq: any, utrNumber: string): Promise<void> {
+  const targetMemberId = (payReq.userMemberId || '').toString().trim();
+  const coinsToAdd = Number(payReq.coins) || 0;
+
+  payReq.status = 'APPROVED';
+  payReq.utrNumber = utrNumber;
+  payReq.autoDetected = true;
+  payReq.approvedAt = Date.now();
+  globalPaymentRequestsMap[payReq.id] = payReq;
+  savePaymentRequestToFirestore(payReq).catch(() => {});
+
+  if (!globalUsersMap[targetMemberId]) {
+    globalUsersMap[targetMemberId] = {
+      id: `usr_${targetMemberId}`,
+      memberId: targetMemberId,
+      name: payReq.userName || `User #${targetMemberId}`,
+      coins: coinsToAdd,
+      ordersCount: 0,
+      status: 'ACTIVE',
+      joinedDate: 'Today',
+      isOnline: true,
+      lastActive: 'Just now'
+    };
+  } else {
+    globalUsersMap[targetMemberId].coins = (globalUsersMap[targetMemberId].coins || 0) + coinsToAdd;
+    globalUsersMap[targetMemberId].coinsUpdatedByAdmin = false;
+  }
+
+  globalActivityLogs.unshift({
+    id: `log_fampay_${Date.now()}`,
+    type: 'COIN_PURCHASE',
+    title: '⚡ Auto-Detected FamPay Payment',
+    detail: `Member #${targetMemberId} ka payment FamPay email se automatically detect hua. +${coinsToAdd} Coins credited. UTR #${utrNumber}.`,
+    timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+    userMemberId: targetMemberId,
+    badgeColor: 'bg-emerald-500'
+  });
+
+  savePersistedState();
+
+  try {
+    const firebaseApp = getFirebaseAdminApp();
+    if (firebaseApp) {
+      const firestore = getAdminFirestore(firebaseApp);
+      await firestore.collection('users').doc(targetMemberId).set(
+        { coins: globalUsersMap[targetMemberId].coins, updatedAt: Date.now() },
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    console.warn('[FAMPAY] Failed to sync credited coins to Firestore users collection:', err);
+  }
+}
+
+// Polls the configured Gmail inbox for new FamPay "payment received" emails and
+// auto-approves any that match exactly one reserved, not-yet-expired QR amount.
+// Silently does nothing if FAMPAY_GMAIL_USER / FAMPAY_GMAIL_APP_PASSWORD aren't set
+// as Render environment variables, or if the admin hasn't turned the feature on.
+async function pollFamPayInbox(): Promise<void> {
+  const gmailUser = process.env.FAMPAY_GMAIL_USER;
+  const gmailPass = process.env.FAMPAY_GMAIL_APP_PASSWORD;
+  if (!gmailUser || !gmailPass) return;
+  if (!globalAdminConfig?.paymentSettings?.famPayAutoDetect) return;
+
+  const client = new ImapFlow({
+    host: 'imap.gmail.com',
+    port: 993,
+    secure: true,
+    auth: { user: gmailUser, pass: gmailPass },
+    logger: false
+  });
+
+  try {
+    await client.connect();
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const uids = await client.search({ seen: false }, { uid: true });
+      if (!uids || uids.length === 0) return;
+
+      for (const uid of uids) {
+        try {
+          const message = await client.fetchOne(uid, { source: true }, { uid: true });
+          if (!message) continue;
+
+          const parsedMail = await simpleParser((message as any).source);
+          const bodyText = parsedMail.text || '';
+
+          await client.messageFlagsAdd(uid, ['\\Seen'], { uid: true });
+
+          const parsed = parseFamPayEmailText(bodyText);
+          if (!parsed) continue;
+          if (globalProcessedFamPayTxnIds.has(parsed.transactionId)) continue;
+
+          const now = Date.now();
+          const candidates = (Object.values(globalPaymentRequestsMap) as any[]).filter((req) => {
+            if (!req || req.status !== 'PENDING') return false;
+            if (typeof req.uniqueAmount !== 'number') return false;
+            if (req.reservedUntil && req.reservedUntil < now) return false;
+            return Math.abs(req.uniqueAmount - parsed.amount) < 0.001;
+          });
+
+          if (candidates.length === 1) {
+            await creditCoinsForFamPayPayment(candidates[0], parsed.utr);
+            await markFamPayTxnProcessed(parsed.transactionId, parsed);
+            console.log(`[FAMPAY] Auto-approved payment request #${candidates[0].id} via email match (₹${parsed.amount}).`);
+          } else {
+            await markFamPayTxnProcessed(parsed.transactionId, parsed);
+            await logUnmatchedFamPayPayment({
+              ...parsed,
+              reason: candidates.length === 0 ? 'no_matching_pending_request' : 'multiple_matching_requests',
+              matchCount: candidates.length
+            });
+          }
+        } catch (innerErr) {
+          console.warn('[FAMPAY] Failed to process one email:', innerErr);
+        }
+      }
+    } finally {
+      lock.release();
+    }
+  } catch (err) {
+    console.warn('[FAMPAY] IMAP poll failed (will retry on next cycle):', err);
+  } finally {
+    try {
+      await client.logout();
+    } catch {}
   }
 }
 
@@ -2562,6 +2811,80 @@ app.post('/api/payment/submit', (req, res) => {
   }
 });
 
+// 8b. Reserve a unique QR amount for FamPay auto-detect (no UTR typing needed)
+app.post('/api/payment/reserve-qr', (req, res) => {
+  try {
+    const { userMemberId, userName, packageId, coins, baseAmount } = req.body;
+    if (!userMemberId || !coins || !baseAmount) {
+      return res.status(400).json({ success: false, error: 'Member ID, Coins and Amount are required.' });
+    }
+
+    if (!globalAdminConfig?.paymentSettings?.famPayAutoDetect) {
+      return res.json({ success: false, error: 'FamPay auto-detect is not enabled.' });
+    }
+
+    const roundedBase = Math.round(Number(baseAmount) * 100) / 100;
+    const uniqueAmount = reserveUniqueFamPayAmount(roundedBase);
+    if (uniqueAmount === null) {
+      return res.json({ success: false, error: 'Abhi bahut saare users is amount ka payment kar rahe hain. Thodi der baad try karein.' });
+    }
+
+    const reqId = `pay_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const reservedUntil = Date.now() + 5 * 60 * 1000;
+
+    const paymentRecord = {
+      id: reqId,
+      userMemberId: userMemberId.toString().trim(),
+      userName: userName || `User #${userMemberId}`,
+      packageId: packageId || 'custom_pkg',
+      coins: Number(coins) || 0,
+      amountINR: roundedBase.toString(),
+      baseAmount: roundedBase,
+      uniqueAmount,
+      utrNumber: '',
+      paymentMethod: 'UPI_QR',
+      status: 'PENDING',
+      reservedUntil,
+      createdAt: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      timestamp: Date.now()
+    };
+
+    globalPaymentRequestsMap[reqId] = paymentRecord;
+    savePaymentRequestToFirestore(paymentRecord).catch(() => {});
+    savePersistedState();
+
+    res.json({
+      success: true,
+      reqId,
+      uniqueAmount,
+      reservedUntil,
+      merchantUpiId: globalAdminConfig.paymentSettings.merchantUpiId,
+      merchantName: globalAdminConfig.paymentSettings.merchantName
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Failed to reserve QR amount' });
+  }
+});
+
+// 8c. Poll Payment Status (for the QR auto-detect waiting screen)
+app.get('/api/payment/status', (req, res) => {
+  try {
+    const reqId = (req.query.id || '').toString();
+    const payReq = globalPaymentRequestsMap[reqId];
+    if (!payReq) {
+      return res.json({ success: false, error: 'Request not found' });
+    }
+    res.json({
+      success: true,
+      status: payReq.status,
+      coins: payReq.coins,
+      utrNumber: payReq.utrNumber || ''
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || 'Failed to fetch status' });
+  }
+});
+
 // 9. Get Payment Requests List (For Admin)
 app.get('/api/payment/list', (req, res) => {
   try {
@@ -3363,6 +3686,18 @@ async function startServer() {
     setInterval(() => {
       pollSmmOrderStatuses().catch((err) => console.warn('SMM status poller crashed:', err));
     }, 60000);
+  }, 20000);
+
+  // FamPay email auto-detect poller. This does nothing unless FAMPAY_GMAIL_USER /
+  // FAMPAY_GMAIL_APP_PASSWORD are set as Render environment variables AND the admin
+  // has turned the feature on in Admin Panel -> Payment Settings.
+  setTimeout(() => {
+    void loadProcessedFamPayTxnIdsFromFirestore().then(() => {
+      void pollFamPayInbox();
+      setInterval(() => {
+        pollFamPayInbox().catch((err) => console.warn('FamPay inbox poller crashed:', err));
+      }, 30000);
+    });
   }, 20000);
 }
 

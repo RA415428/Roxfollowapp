@@ -20,6 +20,7 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
     merchantName: 'Roxyefollow SMM',
     qrCodeUrl: '',
     autoApproveUtr: false,
+    famPayAutoDetect: false,
     instructionText: 'PhonePe, Paytm, Google Pay ya QR Code dwara payment karein. Uske baad 12-Digit UTR Number daalkar Submit karein.'
   };
 
@@ -275,6 +276,32 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
               </span>
             </div>
             <p className="text-[10px] text-slate-500 mt-1">ON karne par UTR submit hote hi user ko coins mil jayenge.</p>
+          </div>
+
+          <div className="border-t border-slate-800 pt-4">
+            <label className="text-xs font-bold text-slate-300 block mb-1">
+              FamPay Auto-Detect (Zero-Input QR Payment):
+            </label>
+            <div className="flex items-center gap-3 pt-1">
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={paymentConfig.famPayAutoDetect || false}
+                  onChange={(e) => setPaymentConfig({ ...paymentConfig, famPayAutoDetect: e.target.checked })}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-500"></div>
+              </label>
+              <span className="text-xs font-semibold text-slate-300">
+                {paymentConfig.famPayAutoDetect ? '⚡ ON — Har QR ka amount unique hoga' : '🛡️ OFF — Normal static QR + UTR'}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-500 mt-1">
+              ON karne par har user ke QR mein amount ke saath kuch extra paise jud jaate hain (jaise ₹30.07), taaki server
+              FamPay ke Gmail alert se exact payment pehchaan kar bina UTR maange automatically coins credit kar de.
+              Iske liye Render par <code className="text-amber-400">FAMPAY_GMAIL_USER</code> aur{' '}
+              <code className="text-amber-400">FAMPAY_GMAIL_APP_PASSWORD</code> environment variables set karna zaroori hai.
+            </p>
           </div>
         </div>
 

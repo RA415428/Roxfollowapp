@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CreditCard, X, Sparkles, ShieldCheck, Copy, Check, ArrowRight, QrCode, CheckCircle2, AlertCircle, Smartphone, ExternalLink, RefreshCw, Clock } from 'lucide-react';
 import { AdminConfig, CoinPackage, UserWallet } from '../types';
-import { submitPaymentRequest } from '../utils/storage';
+import { submitPaymentRequest, getApiUrl } from '../utils/storage';
 import { copyToClipboard } from '../utils/clipboard';
 
 interface PaymentModalProps {
@@ -36,12 +36,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // 5-Minute QR Code Timer (300 seconds)
   const [qrSecondsLeft, setQrSecondsLeft] = useState<number>(300);
 
+  // FamPay Auto-Detect: reserved unique-amount request (zero manual UTR typing)
+  const [reservation, setReservation] = useState<{
+    reqId: string;
+    uniqueAmount: number;
+    reservedUntil: number;
+  } | null>(null);
+  const [autoDetectStatus, setAutoDetectStatus] = useState<'idle' | 'waiting' | 'approved' | 'failed'>('idle');
+  const [showManualFallback, setShowManualFallback] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
       setUtrNumber('');
       setStatusMsg(null);
       setIsSubmitting(false);
       setQrSecondsLeft(300); // Reset timer on modal open
+      setReservation(null);
+      setAutoDetectStatus('idle');
+      setShowManualFallback(false);
     }
   }, [isOpen, pkg]);
 
@@ -57,6 +69,76 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
     return () => clearInterval(timer);
   }, [isOpen, selectedMethod, qrSecondsLeft]);
+
+  // FamPay Auto-Detect: reserve a unique amount for this request the moment the modal opens.
+  useEffect(() => {
+    if (!isOpen || !pkg) return;
+    if (!config?.paymentSettings?.famPayAutoDetect) return;
+
+    let cancelled = false;
+    const memberId = userWallet?.memberId || '100001';
+    const baseAmount = pkg.priceNum || parseInt(pkg.priceINR.replace(/[^0-9]/g, '')) || 49;
+
+    (async () => {
+      try {
+        const res = await fetch(getApiUrl('/api/payment/reserve-qr'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userMemberId: memberId,
+            coins: pkg.coins,
+            baseAmount,
+            packageId: pkg.id
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (data && data.success) {
+          setReservation({ reqId: data.reqId, uniqueAmount: data.uniqueAmount, reservedUntil: data.reservedUntil });
+          setAutoDetectStatus('waiting');
+        } else {
+          setAutoDetectStatus('failed');
+          setShowManualFallback(true);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAutoDetectStatus('failed');
+          setShowManualFallback(true);
+        }
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [isOpen, pkg, config?.paymentSettings?.famPayAutoDetect]);
+
+  // FamPay Auto-Detect: poll payment status every 5 seconds while waiting for auto-approval.
+  useEffect(() => {
+    if (!isOpen || autoDetectStatus !== 'waiting' || !reservation?.reqId) return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(getApiUrl(`/api/payment/status?id=${encodeURIComponent(reservation.reqId)}`), { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (cancelled || !data || !data.success) return;
+        if (data.status === 'APPROVED') {
+          setAutoDetectStatus('approved');
+          setStatusMsg({ type: 'success', text: `🎉 Payment Auto-Detected! +${data.coins || (pkg ? pkg.coins : 0)} Coins credited!` });
+          setTimeout(() => {
+            if (pkg) onPaymentSuccess(data.coins || pkg.coins);
+            onClose();
+          }, 1500);
+        }
+      } catch (err) {
+        // Silently retry on next interval; a transient network hiccup shouldn't block the modal.
+      }
+    };
+
+    const interval = setInterval(poll, 5000);
+    poll();
+
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [isOpen, autoDetectStatus, reservation?.reqId]);
 
   if (!isOpen || !pkg) return null;
 
@@ -74,8 +156,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const amountNum = pkg.priceNum || parseInt(pkg.priceINR.replace(/[^0-9]/g, '')) || 49;
   const userMemberId = userWallet?.memberId || '100001';
 
+  // FamPay Auto-Detect: once a reservation is active, every payment surface (QR + direct
+  // app-launch buttons) must use the exact reserved unique amount, not the plain package price,
+  // otherwise the server can't tell which pending request a FamPay email belongs to.
+  const famPayAutoDetectOn = !!config?.paymentSettings?.famPayAutoDetect;
+  const effectiveAmount = famPayAutoDetectOn && reservation ? reservation.uniqueAmount : amountNum;
+  const isWaitingForAutoDetect = famPayAutoDetectOn && autoDetectStatus === 'waiting' && !!reservation && !showManualFallback;
+
   // Build standard UPI Pay URI string with timestamp to make QR unique per session
-  const upiPayString = `upi://pay?pa=${encodeURIComponent(merchantUpiId)}&pn=${encodeURIComponent(merchantName)}&am=${amountNum}&cu=INR&tn=${encodeURIComponent(`Buy_${pkg.coins}_Coins_Member_${userMemberId}`)}`;
+  const upiPayString = `upi://pay?pa=${encodeURIComponent(merchantUpiId)}&pn=${encodeURIComponent(merchantName)}&am=${effectiveAmount}&cu=INR&tn=${encodeURIComponent(`Buy_${pkg.coins}_Coins_Member_${userMemberId}`)}`;
 
   // QR Code Image URL (Auto-generated or custom from admin)
   const qrImageUrl = paymentSettings.qrCodeUrl && paymentSettings.qrCodeUrl.trim() !== ''
@@ -102,15 +191,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }).catch(() => {});
 
     // Standard NPCI UPI URI
-    const upiUri = `upi://pay?pa=${encodedUpiId}&pn=${encodedName}&am=${amountNum}&cu=INR&tn=${note}`;
+    const upiUri = `upi://pay?pa=${encodedUpiId}&pn=${encodedName}&am=${effectiveAmount}&cu=INR&tn=${note}`;
 
     let targetUri = upiUri;
     if (method === 'PHONEPE') {
-      targetUri = `phonepe://pay?pa=${encodedUpiId}&pn=${encodedName}&am=${amountNum}&cu=INR&tn=${note}`;
+      targetUri = `phonepe://pay?pa=${encodedUpiId}&pn=${encodedName}&am=${effectiveAmount}&cu=INR&tn=${note}`;
     } else if (method === 'PAYTM') {
-      targetUri = `paytmmp://pay?pa=${encodedUpiId}&pn=${encodedName}&am=${amountNum}&cu=INR&tn=${note}`;
+      targetUri = `paytmmp://pay?pa=${encodedUpiId}&pn=${encodedName}&am=${effectiveAmount}&cu=INR&tn=${note}`;
     } else if (method === 'GPAY') {
-      targetUri = `gpay://upi/pay?pa=${encodedUpiId}&pn=${encodedName}&am=${amountNum}&cu=INR&tn=${note}`;
+      targetUri = `gpay://upi/pay?pa=${encodedUpiId}&pn=${encodedName}&am=${effectiveAmount}&cu=INR&tn=${note}`;
     }
 
     // Inform user that UPI ID is copied in case WebView blocks scheme
@@ -230,7 +319,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="flex items-center justify-between px-0.5">
             <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1">
               <QrCode className="w-3.5 h-3.5 text-amber-400" />
-              <span>Scan QR to Pay ₹{amountNum}</span>
+              <span>Scan QR to Pay ₹{effectiveAmount}</span>
             </span>
             
             {/* 5-Minute Timer Badge */}
@@ -297,61 +386,97 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <span>पेमेंट गाइड (QR Guide):</span>
           </div>
           <p className="text-[10px] text-slate-300 font-medium leading-tight">
-            1. QR Code का <strong className="text-white">Screenshot</strong> लें व <strong className="text-purple-300">PhonePe/Paytm/GPay</strong> से Scan करके ₹{amountNum} पे करें।
+            1. QR Code का <strong className="text-white">Screenshot</strong> लें व <strong className="text-purple-300">PhonePe/Paytm/GPay</strong> से Scan करके ₹{effectiveAmount} पे करें।
           </p>
-          <p className="text-[10px] text-slate-300 font-medium leading-tight">
-            2. पेमेंट के बाद मिला <strong className="text-amber-300">12-Digit UTR Number</strong> नीचे भरें।
-          </p>
+          {isWaitingForAutoDetect ? (
+            <p className="text-[10px] text-slate-300 font-medium leading-tight">
+              2. Payment hote hi coins <strong className="text-amber-300">automatically</strong> credit ho jayenge — kuch type karne ki zaroorat nahi.
+            </p>
+          ) : (
+            <p className="text-[10px] text-slate-300 font-medium leading-tight">
+              2. पेमेंट के बाद मिला <strong className="text-amber-300">12-Digit UTR Number</strong> नीचे भरें।
+            </p>
+          )}
         </div>
 
-        {/* Step 2: Submit UTR Number Form */}
-        <form onSubmit={handleSubmitUtr} className="space-y-2 pt-0.5">
-          <div>
-            <label className="text-[11px] font-black text-white flex items-center gap-1 mb-1">
-              <span>Enter 12-Digit UTR Number</span>
-              <span className="text-red-400">*</span>
-            </label>
-            <input
-              type="text"
-              value={utrNumber}
-              onChange={(e) => setUtrNumber(e.target.value.replace(/[^0-9a-zA-Z]/g, ''))}
-              placeholder="e.g. 423819028371"
-              required
-              maxLength={16}
-              className="w-full bg-slate-950 border border-purple-500/40 rounded-lg px-3 py-2 text-xs text-amber-300 font-mono font-bold placeholder:text-slate-600 focus:outline-none focus:border-purple-400 shadow-inner"
-            />
-          </div>
-
-          {statusMsg && (
-            <div className={`p-2 rounded-lg border text-[11px] flex items-start gap-1.5 ${
-              statusMsg.type === 'success'
-                ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200'
-                : 'bg-red-950/70 border-red-500/40 text-red-200'
-            }`}>
-              {statusMsg.type === 'success' ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
-              )}
-              <span className="font-semibold leading-tight">{statusMsg.text}</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={isSubmitting || !utrNumber.trim()}
-            className="w-full bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white font-black py-2.5 rounded-xl shadow-md active:scale-[0.99] transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50"
-          >
-            {isSubmitting ? (
-              <span>Submitting Claim...</span>
+        {statusMsg && (
+          <div className={`p-2 rounded-lg border text-[11px] flex items-start gap-1.5 ${
+            statusMsg.type === 'success'
+              ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-200'
+              : 'bg-red-950/70 border-red-500/40 text-red-200'
+          }`}>
+            {statusMsg.type === 'success' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
             ) : (
-              <>
-                <span>Submit UTR & Claim +{pkg.coins} Coins</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </>
+              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
             )}
-          </button>
-        </form>
+            <span className="font-semibold leading-tight">{statusMsg.text}</span>
+          </div>
+        )}
+
+        {/* Step 2: Either wait for FamPay auto-detect, or submit UTR manually */}
+        {isWaitingForAutoDetect ? (
+          <div className="space-y-2 pt-0.5">
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 flex items-center gap-2.5">
+              <RefreshCw className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+              <div className="text-left">
+                <p className="text-[11px] font-black text-amber-300 leading-tight">Payment ka wait ho raha hai...</p>
+                <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                  QR scan karke ₹{effectiveAmount} pay karein — coins khud-ba-khud credit honge.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowManualFallback(true)}
+              className="w-full text-[10px] text-slate-400 hover:text-slate-300 font-semibold underline underline-offset-2"
+            >
+              Payment ho gaya par credit nahi hua? UTR manually daalein
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmitUtr} className="space-y-2 pt-0.5">
+            {famPayAutoDetectOn && (
+              <button
+                type="button"
+                onClick={() => setShowManualFallback(false)}
+                className="text-[10px] text-purple-400 hover:text-purple-300 font-semibold underline underline-offset-2"
+              >
+                ← Auto-detect ka wait karein
+              </button>
+            )}
+            <div>
+              <label className="text-[11px] font-black text-white flex items-center gap-1 mb-1">
+                <span>Enter 12-Digit UTR Number</span>
+                <span className="text-red-400">*</span>
+              </label>
+              <input
+                type="text"
+                value={utrNumber}
+                onChange={(e) => setUtrNumber(e.target.value.replace(/[^0-9a-zA-Z]/g, ''))}
+                placeholder="e.g. 423819028371"
+                required
+                maxLength={16}
+                className="w-full bg-slate-950 border border-purple-500/40 rounded-lg px-3 py-2 text-xs text-amber-300 font-mono font-bold placeholder:text-slate-600 focus:outline-none focus:border-purple-400 shadow-inner"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting || !utrNumber.trim()}
+              className="w-full bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white font-black py-2.5 rounded-xl shadow-md active:scale-[0.99] transition-all text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {isSubmitting ? (
+                <span>Submitting Claim...</span>
+              ) : (
+                <>
+                  <span>Submit UTR & Claim +{pkg.coins} Coins</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
+          </form>
+        )}
 
         <div className="flex items-center justify-center gap-1 text-[9px] text-slate-400 font-semibold pt-0.5">
           <ShieldCheck className="w-3 h-3 text-emerald-400" />
