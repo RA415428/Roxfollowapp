@@ -1617,8 +1617,21 @@ export function getCurrentMemberId(): string {
   }
 }
 
+// Today's calendar date as YYYY-MM-DD in Indian Standard Time (UTC+5:30, no DST),
+// independent of the device's own timezone setting. Using toISOString() here would give
+// the UTC date instead, which only rolls over at 5:30 AM IST — so the daily ad-watch
+// limit would reset at 5:30 AM instead of midnight. This keeps it tied to real IST midnight.
+function getISTDateString(d: Date = new Date()): string {
+  const istMs = d.getTime() + 5.5 * 60 * 60 * 1000;
+  const ist = new Date(istMs);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(ist.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function loadUserWallet(): UserWallet {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getISTDateString();
   const storedStatus = localStorage.getItem('roxyefollow_user_status') as 'ACTIVE' | 'BLOCKED' | null;
   try {
     const data = localStorage.getItem(WALLET_KEY);

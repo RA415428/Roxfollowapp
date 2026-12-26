@@ -27,6 +27,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   config,
   userWallet
 }) => {
+  // Two-step flow: show package benefits + a "Buy Now" button first, and only reserve a
+  // QR / start any timer once the user has actually committed to buying. This stops a
+  // PENDING payment request (and, for FamPay auto-detect, a reserved unique amount) from
+  // being created just because someone glanced at a package without paying.
+  const [modalStep, setModalStep] = useState<'INFO' | 'PAY'>('INFO');
   const [selectedMethod, setSelectedMethod] = useState<'PHONEPE' | 'PAYTM' | 'GPAY' | 'UPI_QR'>('UPI_QR');
   const [utrNumber, setUtrNumber] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,6 +52,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setModalStep('INFO');
       setUtrNumber('');
       setStatusMsg(null);
       setIsSubmitting(false);
@@ -57,9 +63,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   }, [isOpen, pkg]);
 
-  // QR Timer Countdown Effect
+  // QR Timer Countdown Effect — only ticks once the user has clicked Buy Now.
   useEffect(() => {
-    if (!isOpen || selectedMethod !== 'UPI_QR') return;
+    if (!isOpen || modalStep !== 'PAY' || selectedMethod !== 'UPI_QR') return;
 
     if (qrSecondsLeft <= 0) return;
 
@@ -68,11 +74,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isOpen, selectedMethod, qrSecondsLeft]);
+  }, [isOpen, modalStep, selectedMethod, qrSecondsLeft]);
 
-  // FamPay Auto-Detect: reserve a unique amount for this request the moment the modal opens.
+  // FamPay Auto-Detect: reserve a unique amount only after the user clicks Buy Now —
+  // not the moment the package info screen opens.
   useEffect(() => {
-    if (!isOpen || !pkg) return;
+    if (!isOpen || !pkg || modalStep !== 'PAY') return;
     if (!config?.paymentSettings?.famPayAutoDetect) return;
 
     let cancelled = false;
@@ -109,7 +116,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     })();
 
     return () => { cancelled = true; };
-  }, [isOpen, pkg, config?.paymentSettings?.famPayAutoDetect]);
+  }, [isOpen, pkg, modalStep, config?.paymentSettings?.famPayAutoDetect]);
 
   // FamPay Auto-Detect: poll payment status every 5 seconds while waiting for auto-approval.
   useEffect(() => {
@@ -128,6 +135,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             if (pkg) onPaymentSuccess(data.coins || pkg.coins);
             onClose();
           }, 1500);
+        } else if (data.status === 'EXPIRED') {
+          setAutoDetectStatus('failed');
+          setShowManualFallback(true);
+          setStatusMsg({ type: 'error', text: '⏳ Ye payment request 24 ghante baad expire ho gayi. Kripya dubara "Buy Now" dabakar naya QR generate karein, ya UTR manually daalein.' });
         }
       } catch (err) {
         // Silently retry on next interval; a transient network hiccup shouldn't block the modal.
@@ -166,8 +177,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // Build standard UPI Pay URI string with timestamp to make QR unique per session
   const upiPayString = `upi://pay?pa=${encodeURIComponent(merchantUpiId)}&pn=${encodeURIComponent(merchantName)}&am=${effectiveAmount}&cu=INR&tn=${encodeURIComponent(`Buy_${pkg.coins}_Coins_Member_${userMemberId}`)}`;
 
-  // QR Code Image URL (Auto-generated or custom from admin)
-  const qrImageUrl = paymentSettings.qrCodeUrl && paymentSettings.qrCodeUrl.trim() !== ''
+  // QR Code Image URL (Auto-generated or custom from admin).
+  // IMPORTANT: when FamPay Auto-Detect is ON, we must ALWAYS use our own dynamically
+  // generated QR (which bakes the unique reserved amount into the "am=" param) and ignore
+  // any static QR image the admin uploaded. A static uploaded image is just a picture of a
+  // personal UPI QR code — it cannot carry a different amount per request, so scanning it
+  // never pre-fills anything, which silently breaks auto-detection matching entirely.
+  const qrImageUrl = (!famPayAutoDetectOn && paymentSettings.qrCodeUrl && paymentSettings.qrCodeUrl.trim() !== '')
     ? paymentSettings.qrCodeUrl
     : `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(upiPayString)}`;
 
@@ -314,6 +330,50 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
         </div>
 
+        {modalStep === 'INFO' ? (
+          <>
+            {/* Benefits / Info Screen - shown before any QR or pending request is created */}
+            <div className="bg-slate-950 border border-purple-500/30 rounded-xl p-3.5 space-y-2.5">
+              <h4 className="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Is Package Ke Fayde</span>
+              </h4>
+              <ul className="space-y-1.5">
+                <li className="flex items-start gap-2 text-[11px] text-slate-200 font-medium">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span><strong className="text-white">{pkg.coins} Coins</strong> payment hote hi instantly aapke account me add ho jayenge.</span>
+                </li>
+                <li className="flex items-start gap-2 text-[11px] text-slate-200 font-medium">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>100% Secure UPI Payment — PhonePe, Paytm, GPay ya kisi bhi UPI app se.</span>
+                </li>
+                <li className="flex items-start gap-2 text-[11px] text-slate-200 font-medium">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{famPayAutoDetectOn ? 'Koi UTR type karne ki zaroorat nahi — payment automatically detect hoga.' : 'Payment verify hote hi coins credit ho jayenge.'}</span>
+                </li>
+                <li className="flex items-start gap-2 text-[11px] text-slate-200 font-medium">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>Koi hidden charge nahi — jo price dikh raha hai, wahi final amount hai.</span>
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalStep('PAY')}
+              className="w-full bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:from-purple-500 hover:to-amber-400 text-white font-black py-3 rounded-xl shadow-md active:scale-[0.99] transition-all text-sm uppercase tracking-wider flex items-center justify-center gap-2"
+            >
+              <span>Buy Now — {pkg.priceINR}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center justify-center gap-1 text-[9px] text-slate-400 font-semibold pt-0.5">
+              <ShieldCheck className="w-3 h-3 text-emerald-400" />
+              <span>100% Secure Instant UPI Payment</span>
+            </div>
+          </>
+        ) : (
+        <>
         {/* QR Code Payment Method - Compact & Centered */}
         <div className="bg-slate-950 border border-purple-500/30 rounded-xl p-3 text-center space-y-2 relative overflow-hidden shadow-inner">
           <div className="flex items-center justify-between px-0.5">
@@ -482,6 +542,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <ShieldCheck className="w-3 h-3 text-emerald-400" />
           <span>100% Secure Instant UPI Payment</span>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,89 @@
+import { useEffect, useRef } from 'react';
+import {
+  isNativeApp,
+  showNativeUnityBanner,
+  hideNativeUnityBanner,
+} from '../utils/nativeAds';
+
+export function UnityBannerAd() {
+  const bannerAnchorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isNativeApp()) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let requesting = false;
+    let lastMargin = 62;
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+    let scrollSyncInFlight = false;
+
+    const syncBannerWithScroll = () => {
+      if (cancelled) return;
+      if (scrollTimer) clearTimeout(scrollTimer);
+
+      // Wait until scrolling settles, instead of repeatedly moving
+      // the native Android view while the WebView is still scrolling.
+      scrollTimer = setTimeout(async () => {
+        if (cancelled || scrollSyncInFlight) return;
+
+        const anchor = bannerAnchorRef.current;
+        if (!anchor) return;
+
+        const nextMargin = Math.max(0, Math.round(anchor.getBoundingClientRect().top));
+        if (nextMargin === lastMargin) return;
+
+        scrollSyncInFlight = true;
+        lastMargin = nextMargin;
+        try {
+          await showNativeUnityBanner(nextMargin);
+        } catch (error) {
+          console.warn('Unity banner position sync failed:', error);
+        } finally {
+          scrollSyncInFlight = false;
+        }
+      }, 160);
+    };
+
+    const tryShow = async () => {
+      if (cancelled || requesting) return;
+      requesting = true;
+
+      let shown = false;
+      try {
+        shown = await showNativeUnityBanner(62);
+      } catch (error) {
+        console.warn('Unity banner attempt failed:', error);
+      } finally {
+        requesting = false;
+      }
+
+      if (cancelled) return;
+
+      if (shown) {
+        console.log('Unity banner loaded successfully');
+        return;
+      }
+
+      timer = setTimeout(tryShow, 2000);
+    };
+
+    document.addEventListener('scroll', syncBannerWithScroll, { passive: true, capture: true });
+    timer = setTimeout(() => { void tryShow(); }, 1500);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('scroll', syncBannerWithScroll, true);
+      if (timer) clearTimeout(timer);
+      if (scrollTimer) clearTimeout(scrollTimer);
+      void hideNativeUnityBanner();
+    };
+  }, []);
+
+  return (
+    <div
+      ref={bannerAnchorRef}
+      aria-hidden="true"
+      className="w-full h-[50px] shrink-0 pointer-events-none"
+    />
+  );
+}

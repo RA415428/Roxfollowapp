@@ -28,7 +28,7 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [savedMsg, setSavedMsg] = useState('');
   const [copiedUtr, setCopiedUtr] = useState<string | null>(null);
@@ -231,6 +231,13 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
                 <p className="text-[10px] text-slate-500">
                   Aap PhonePe/Paytm se download kiya hua QR code photo upload kar sakte hain ya link daal sakte hain.
                 </p>
+                {paymentConfig.qrCodeUrl && paymentConfig.famPayAutoDetect && (
+                  <p className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1.5 mt-1">
+                    ⚠️ FamPay Auto-Detect ON hai, isliye users ko ye uploaded image nahi dikhegi — har user ko uske apne
+                    unique-amount wala auto-generated QR dikhega (warna amount match karke auto-approve karna possible
+                    nahi hota). "Reset to Auto-Generated QR" dabana zaroori nahi, system khud sambhal lega.
+                  </p>
+                )}
               </div>
 
               {/* QR Code Live Preview */}
@@ -342,7 +349,7 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
 
             {/* Filter Buttons */}
             <div className="flex bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
-              {(['ALL', 'PENDING', 'APPROVED', 'REJECTED'] as const).map(st => (
+              {(['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'EXPIRED'] as const).map(st => (
                 <button
                   key={st}
                   type="button"
@@ -432,10 +439,15 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
                           <XCircle className="w-3 h-3 text-red-400" /> REJECTED
                         </span>
                       )}
+                      {req.status === 'EXPIRED' && (
+                        <span className="bg-slate-700/40 text-slate-400 border border-slate-600/40 px-2 py-0.5 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-slate-400" /> EXPIRED (24h)
+                        </span>
+                      )}
                     </td>
 
                     <td className="py-3 px-3 text-right space-x-1.5">
-                      {req.status === 'PENDING' ? (
+                      {(req.status === 'PENDING' || req.status === 'EXPIRED') ? (
                         <>
                           <button
                             onClick={() => handleAction(req.id, 'APPROVE')}

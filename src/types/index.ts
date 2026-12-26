@@ -277,7 +277,7 @@ export interface PaymentRequest {
   amountINR: string;
   utrNumber: string;
   paymentMethod: 'PHONEPE' | 'PAYTM' | 'GPAY' | 'BHIM' | 'UPI_QR';
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED';
   createdAt: string;
   timestamp: number;
   // FamPay auto-detect fields (only set when famPayAutoDetect is used for this request)
@@ -326,6 +326,9 @@ export interface AdminConfig {
   branchSettings?: BranchSettings;
   appUpdate?: AppUpdateSettings;
   lastUpdated?: number;
+  // Internal bookkeeping: the last IST (Asia/Kolkata) calendar date on which every
+  // user's dailyAdsWatched counter was automatically reset to 0. Not shown in any UI.
+  dailyAdsLastResetIST?: string;
 }
 
 export interface SmmPanelProviderInfo {

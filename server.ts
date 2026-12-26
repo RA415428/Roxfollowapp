@@ -1048,7 +1048,14 @@ async function pollFamPayInbox(): Promise<void> {
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      const uids = await client.search({ seen: false }, { uid: true });
+      // IMPORTANT: we intentionally do NOT filter by the \Seen flag. If the merchant
+      // (or anyone) opens Gmail and reads a FamPay email before this poller gets to it,
+      // Gmail marks it \Seen and a seen:false search would then skip it forever, silently
+      // breaking auto-detection. Instead we look at every email from the last 6 hours and
+      // rely purely on globalProcessedFamPayTxnIds (backed by Firestore) to avoid ever
+      // double-crediting the same transaction.
+      const sinceDate = new Date(Date.now() - 6 * 60 * 60 * 1000);
+      const uids = await client.search({ since: sinceDate }, { uid: true });
       if (!uids || uids.length === 0) return;
 
       for (const uid of uids) {
@@ -1057,19 +1064,33 @@ async function pollFamPayInbox(): Promise<void> {
           if (!message) continue;
 
           const parsedMail = await simpleParser((message as any).source);
-          const bodyText = parsedMail.text || '';
 
-          await client.messageFlagsAdd(uid, ['\\Seen'], { uid: true });
+          // Some FamPay emails may only carry an HTML body (no plain-text alternative).
+          // Fall back to a crude HTML-to-text strip so our regexes still have something
+          // to match against instead of silently matching nothing.
+          let bodyText = parsedMail.text || '';
+          if (!bodyText && parsedMail.html) {
+            bodyText = String(parsedMail.html)
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/&nbsp;/gi, ' ')
+              .replace(/&amp;/gi, '&')
+              .replace(/\s+/g, ' ');
+          }
 
           const parsed = parseFamPayEmailText(bodyText);
           if (!parsed) continue;
           if (globalProcessedFamPayTxnIds.has(parsed.transactionId)) continue;
 
-          const now = Date.now();
+          // NOTE: we deliberately do NOT exclude requests whose 5-minute reservedUntil
+          // window has already passed here. That window only exists so a NEW QR reservation
+          // knows which paise-offsets are free to reuse — it must never disqualify an
+          // already-paid request from being matched just because the email/poll took a
+          // few minutes longer than 5. A PENDING request stays matchable until it is
+          // explicitly expired after 24 hours (see expireStalePaymentRequests()).
           const candidates = (Object.values(globalPaymentRequestsMap) as any[]).filter((req) => {
             if (!req || req.status !== 'PENDING') return false;
             if (typeof req.uniqueAmount !== 'number') return false;
-            if (req.reservedUntil && req.reservedUntil < now) return false;
             return Math.abs(req.uniqueAmount - parsed.amount) < 0.001;
           });
 
@@ -1084,6 +1105,7 @@ async function pollFamPayInbox(): Promise<void> {
               reason: candidates.length === 0 ? 'no_matching_pending_request' : 'multiple_matching_requests',
               matchCount: candidates.length
             });
+            console.warn(`[FAMPAY] Could not auto-match ₹${parsed.amount} (UTR ${parsed.utr}) to exactly one pending request (${candidates.length} candidates). Logged for manual review.`);
           }
         } catch (innerErr) {
           console.warn('[FAMPAY] Failed to process one email:', innerErr);
@@ -1099,6 +1121,91 @@ async function pollFamPayInbox(): Promise<void> {
       await client.logout();
     } catch {}
   }
+}
+
+// Returns today's calendar date as YYYY-MM-DD in Indian Standard Time (UTC+5:30, no DST),
+// regardless of what timezone this server's OS clock is set to (Render runs in UTC).
+function getISTDateString(d: Date = new Date()): string {
+  const istMs = d.getTime() + 5.5 * 60 * 60 * 1000;
+  const ist = new Date(istMs);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(ist.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// Any payment request that has sat in PENDING for more than 24 hours without being
+// auto-detected or manually approved is marked EXPIRED, so it stops cluttering the
+// admin's Pending list and its reserved unique-amount offset becomes reusable.
+async function expireStalePaymentRequests(): Promise<void> {
+  const now = Date.now();
+  const EXPIRY_MS = 24 * 60 * 60 * 1000;
+  let expiredCount = 0;
+
+  for (const req of Object.values(globalPaymentRequestsMap) as any[]) {
+    if (!req || req.status !== 'PENDING') continue;
+    const createdAt = typeof req.timestamp === 'number' ? req.timestamp : 0;
+    if (!createdAt || now - createdAt < EXPIRY_MS) continue;
+
+    req.status = 'EXPIRED';
+    globalPaymentRequestsMap[req.id] = req;
+    savePaymentRequestToFirestore(req).catch(() => {});
+    expiredCount++;
+  }
+
+  if (expiredCount > 0) {
+    savePersistedState();
+    console.log(`[PAYMENT] Expired ${expiredCount} stale PENDING payment request(s) older than 24h.`);
+  }
+}
+
+// Resets every user's dailyAdsWatched counter to 0 exactly once per Indian calendar day
+// (IST midnight), no matter when during the day this server happens to be awake to run it.
+// Render's free tier can sleep through the exact midnight moment, so instead of a fixed-time
+// cron we lazily compare "today" (in IST) against the last date we did this for, and catch up
+// the moment the server is next awake — this is called at boot and on every poll cycle.
+async function resetDailyAdsIfNewDayIST(): Promise<void> {
+  const todayIST = getISTDateString();
+  if (globalAdminConfig.dailyAdsLastResetIST === todayIST) return;
+
+  let resetCount = 0;
+  const firestoreUpdates: { memberId: string }[] = [];
+  for (const memberId of Object.keys(globalUsersMap)) {
+    const u = globalUsersMap[memberId];
+    if (u && u.dailyAdsWatched) {
+      u.dailyAdsWatched = 0;
+      resetCount++;
+      firestoreUpdates.push({ memberId });
+    }
+  }
+
+  globalAdminConfig.dailyAdsLastResetIST = todayIST;
+  savePersistedState();
+  saveAdminConfigToFirestore(globalAdminConfig).catch(() => {});
+
+  // Best-effort: also push dailyAdsWatched: 0 to each user's Firestore doc, so the app's
+  // live Firestore listener reflects the reset immediately instead of waiting for the
+  // user's device to open the app and run its own (also IST-corrected) local reset.
+  if (firestoreUpdates.length > 0) {
+    try {
+      const firebaseApp = getFirebaseAdminApp();
+      if (firebaseApp) {
+        const firestore = getAdminFirestore(firebaseApp);
+        for (let i = 0; i < firestoreUpdates.length; i += 400) {
+          const chunk = firestoreUpdates.slice(i, i + 400);
+          const batch = firestore.batch();
+          chunk.forEach(({ memberId }) => {
+            batch.set(firestore.collection('users').doc(memberId), { dailyAdsWatched: 0, updatedAt: Date.now() }, { merge: true });
+          });
+          await batch.commit();
+        }
+      }
+    } catch (err) {
+      console.warn('[DAILY-RESET] Firestore batch reset failed (non-fatal, local reset already applied):', err);
+    }
+  }
+
+  console.log(`[DAILY-RESET] Reset dailyAdsWatched for ${resetCount} user(s) at IST date ${todayIST}.`);
 }
 
 async function saveOrdersToFirestore(orders: any[] = globalOrders): Promise<boolean> {
@@ -3699,6 +3806,19 @@ async function startServer() {
       }, 30000);
     });
   }, 20000);
+
+  // Housekeeping: expire stale PENDING payment requests (>24h old) and lazily reset
+  // every user's daily ad-watch counter the moment a new IST calendar day begins.
+  // Both run once at boot (so a server that just woke up from a Render sleep catches up
+  // immediately) and then every 60s while the server stays warm.
+  setTimeout(() => {
+    void expireStalePaymentRequests();
+    void resetDailyAdsIfNewDayIST();
+    setInterval(() => {
+      expireStalePaymentRequests().catch((err) => console.warn('Payment request expiry sweep crashed:', err));
+      resetDailyAdsIfNewDayIST().catch((err) => console.warn('Daily ad-limit reset crashed:', err));
+    }, 60000);
+  }, 15000);
 }
 
 startServer();
