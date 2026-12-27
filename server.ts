@@ -953,18 +953,24 @@ function parseFamPayEmailText(text: string): { amount: number; utr: string; tran
   // Matches the amount right after the word "received" specifically, so this never
   // accidentally grabs the later "Updated Balance : ₹..." figure instead.
   const amountMatch = text.match(/received[\s\S]{0,20}?₹\s*([\d,]+\.?\d*)/i);
-  const utrMatch = text.match(/UTR\s*:\s*(\d+)/i);
-  const txnMatch = text.match(/Transaction ID\s*:\s*(\S+)/i);
+  // FamX's actual wording is "...with transaction id FMPIB1234567." (no colon, lowercase),
+  // not "Transaction ID : FMPIB1234567" as originally assumed — accept both forms, and
+  // only capture alphanumeric characters so a trailing "." doesn't get swept into the ID.
+  const txnMatch = text.match(/transaction\s*id\s*:?\s*([A-Za-z0-9]+)/i);
+  // UTR is NOT always present (FamX only includes it for some transfers) — so it must be
+  // optional. When missing, fall back to the transaction ID as the unique reference shown
+  // to the admin instead of failing the whole parse.
+  const utrMatch = text.match(/UTR\s*:?\s*(\d+)/i);
   const fromMatch = text.match(/from\s+([\w.\-]+@[\w.\-]+)/i);
 
-  if (!amountMatch || !utrMatch || !txnMatch) return null;
+  if (!amountMatch || !txnMatch) return null;
 
   const amount = parseFloat(amountMatch[1].replace(/,/g, ''));
   if (!amount || isNaN(amount)) return null;
 
   return {
     amount: Math.round(amount * 100) / 100,
-    utr: utrMatch[1].trim(),
+    utr: utrMatch ? utrMatch[1].trim() : txnMatch[1].trim(),
     transactionId: txnMatch[1].trim(),
     senderUpi: fromMatch ? fromMatch[1].trim() : ''
   };
