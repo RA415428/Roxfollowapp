@@ -7,6 +7,18 @@ import { formatCoins } from '../utils/format';
 import { getUserVisibleStatus } from '../utils/smmService';
 import { fetchPaymentRequests, subscribeToPaymentRequests, subscribeToUserOrders } from '../utils/storage';
 
+// A brand-new PENDING payment request (just reserved by clicking "Buy Now", no UTR
+// submitted yet) is hidden from this list for its first few minutes. This avoids
+// showing a confusing "pending payment" entry the instant someone opens the QR screen,
+// even if they never actually pay. If it's still PENDING after this grace period, or the
+// user manually submits a UTR, it becomes visible as normal so it can get real attention.
+const PAYMENT_VISIBILITY_GRACE_MS = 6 * 60 * 1000;
+function isVisiblePaymentRequest(p: PaymentRequest): boolean {
+  if (p.status !== 'PENDING') return true;
+  if (p.utrNumber && p.utrNumber.trim() !== '') return true;
+  return Date.now() - p.timestamp > PAYMENT_VISIBILITY_GRACE_MS;
+}
+
 interface OrdersScreenProps {
   orders: Order[];
   onShowToast: (msg: string) => void;
@@ -40,7 +52,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   const loadPayments = async () => {
     setLoadingPayments(true);
     const data = await fetchPaymentRequests();
-    const userReqs = data.filter((r) => r.userMemberId === currentMemberId);
+    const userReqs = data.filter((r) => r.userMemberId === currentMemberId && isVisiblePaymentRequest(r));
     setPaymentRequests(userReqs);
     setLoadingPayments(false);
   };
@@ -48,7 +60,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
   useEffect(() => {
     loadPayments();
     const unsub = subscribeToPaymentRequests((allReqs) => {
-      const userReqs = allReqs.filter((r) => r.userMemberId === currentMemberId);
+      const userReqs = allReqs.filter((r) => r.userMemberId === currentMemberId && isVisiblePaymentRequest(r));
       setPaymentRequests(userReqs);
     });
     return () => unsub();

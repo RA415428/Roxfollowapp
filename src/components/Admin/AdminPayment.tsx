@@ -3,6 +3,18 @@ import { CreditCard, CheckCircle2, XCircle, Clock, ShieldCheck, RefreshCw, Alert
 import { AdminConfig, PaymentRequest, PaymentSettings } from '../../types';
 import { actionPaymentRequest, fetchPaymentRequests, subscribeToPaymentRequests } from '../../utils/storage';
 
+// A brand-new PENDING request (just reserved the instant a user clicked "Buy Now", no
+// UTR submitted yet) is hidden from the default list for its first few minutes, so the
+// panel doesn't fill up with entries for people who were just browsing the QR screen and
+// never actually paid. If it's still PENDING after this grace period, or a UTR gets
+// manually submitted, it becomes visible right away so it gets real attention.
+const PAYMENT_VISIBILITY_GRACE_MS = 6 * 60 * 1000;
+function isVisiblePaymentRequest(p: PaymentRequest): boolean {
+  if (p.status !== 'PENDING') return true;
+  if (p.utrNumber && p.utrNumber.trim() !== '') return true;
+  return Date.now() - p.timestamp > PAYMENT_VISIBILITY_GRACE_MS;
+}
+
 interface AdminPaymentProps {
   config: AdminConfig;
   onUpdateConfig: (newConfig: AdminConfig) => void;
@@ -97,15 +109,16 @@ export const AdminPayment: React.FC<AdminPaymentProps> = ({
   };
 
   const filteredRequests = requests.filter(r => {
+    if (!isVisiblePaymentRequest(r)) return false;
     const matchesFilter = filterStatus === 'ALL' || r.status === filterStatus;
-    const matchesQuery = !searchQuery || 
-      r.userMemberId.includes(searchQuery) || 
+    const matchesQuery = !searchQuery ||
+      r.userMemberId.includes(searchQuery) ||
       r.utrNumber.includes(searchQuery) ||
       (r.userName && r.userName.toLowerCase().includes(searchQuery.toLowerCase()));
     return matchesFilter && matchesQuery;
   });
 
-  const pendingCount = requests.filter(r => r.status === 'PENDING').length;
+  const pendingCount = requests.filter(r => r.status === 'PENDING' && isVisiblePaymentRequest(r)).length;
 
   return (
     <div className="space-y-6">
