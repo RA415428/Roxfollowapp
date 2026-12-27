@@ -1085,6 +1085,9 @@ async function pollFamPayInbox(): Promise<void> {
 
           const parsed = parseFamPayEmailText(bodyText);
           console.log(`[FAMPAY][DEBUG] uid ${uid} parse result: ${parsed ? `OK amount=₹${parsed.amount} utr=${parsed.utr} txnId=${parsed.transactionId}` : 'FAILED (text did not match expected pattern)'}`);
+          if (!parsed && /₹/.test(parsedMail.subject || '')) {
+            console.log(`[FAMPAY][DEBUG] uid ${uid} RAW BODY (source=${parsedMail.text ? 'plain-text' : 'html-fallback'}, len=${bodyText.length}): ${bodyText.replace(/\s+/g, ' ').slice(0, 600)}`);
+          }
           if (!parsed) continue;
           if (globalProcessedFamPayTxnIds.has(parsed.transactionId)) {
             console.log(`[FAMPAY][DEBUG] uid ${uid} txnId ${parsed.transactionId} already in processed-set, skipping.`);
