@@ -4,3 +4,16 @@ node_modules/
 dist/
 .env
 .env.local
+
+# --- added by fix23_cleanup.py: stop stray backup/scratch files from ever being tracked again ---
+*.bak
+*.bak_*
+*.backup
+*.backup-*
+*before-*
+*before_*
+*-backup
+*-backup-*
+.fix4-backup-*/
+.devx/
+android/app/debug.keystore
