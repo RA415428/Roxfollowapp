@@ -257,7 +257,7 @@ export const AdminAppUpdate: React.FC<AdminAppUpdateProps> = ({
     <div className="space-y-6">
       
       {/* Live Status Header Card */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-[#1f1810] border border-pink-500/30 rounded-3xl p-5 md:p-6 shadow-xl relative overflow-hidden">
+      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-[var(--rf-bg-card-subtle)] border border-pink-500/30 rounded-3xl p-5 md:p-6 shadow-xl relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-pink-500/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -622,7 +622,7 @@ export const AdminAppUpdate: React.FC<AdminAppUpdateProps> = ({
       </div>
 
       {/* Main Publishing Action Card - Bottom Fixed Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-[#241c0e] to-slate-900 border-2 border-pink-500/50 rounded-3xl p-5 md:p-6 shadow-[0_0_40px_rgba(230,173,63,0.3)] flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-slate-900 via-[var(--rf-bg-card)] to-slate-900 border-2 border-pink-500/50 rounded-3xl p-5 md:p-6 shadow-[var(--rf-glow-30)] flex flex-col sm:flex-row items-center justify-between gap-4">
         <div>
           <h3 className="text-base font-black text-white flex items-center gap-2">
             <Rocket className="w-5 h-5 text-pink-400 animate-pulse" />

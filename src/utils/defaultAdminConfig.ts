@@ -4,6 +4,7 @@ import { coinPackages, subscriptionPackage } from '../data/appData';
 export const DEFAULT_ADMIN_CONFIG: AdminConfig = {
   adminPassword: 'admin123',
   maintenanceMode: false,
+  appColorTheme: 'B',
   announcement: {
     enabled: false,
     title: '🚀 Special 2x Bonus Active!',

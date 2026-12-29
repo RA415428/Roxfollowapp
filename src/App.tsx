@@ -180,6 +180,18 @@ export function App() {
 
   // Loaded Storage State
   const [adminConfig, setAdminConfig] = useState<AdminConfig>(loadAdminConfig);
+
+  // fix30: apply the admin-selected live color theme (A/B/C) to <html> so
+  // every themed CSS variable updates instantly for every user, with no
+  // rebuild -- this realtime-syncs via the existing config onSnapshot.
+  useEffect(() => {
+    try {
+      const theme = (adminConfig.appColorTheme || 'B').toLowerCase();
+      document.documentElement.setAttribute('data-color-theme', theme);
+    } catch {
+      // no-op: cosmetic only, never block the app on this
+    }
+  }, [adminConfig.appColorTheme]);
   const [verifiedAdminPassword, setVerifiedAdminPassword] = useState<string>('');
   const [wallet, setWallet] = useState<UserWallet>(loadUserWallet);
   const [orders, setOrders] = useState<Order[]>(loadOrders);
@@ -1412,12 +1424,12 @@ export function App() {
     : 'theme-pink-monsoon';
 
   return (
-    <div className={`min-h-screen w-full max-w-full overflow-x-clip ${themeMode === 'light' ? 'bg-slate-100' : 'bg-[#0a0a0a]'} text-slate-100 font-sans antialiased relative selection:bg-pink-500 selection:text-white ${themeClass}`}>
+    <div className={`min-h-screen w-full max-w-full overflow-x-clip ${themeMode === 'light' ? 'bg-slate-100' : 'bg-[var(--rf-bg-page)]'} text-slate-100 font-sans antialiased relative selection:bg-pink-500 selection:text-white ${themeClass}`}>
       {/* Live Animated Monsoon Rain Canvas */}
       <RainBackground enabled={isRainEnabled} intensity="monsoon" />
 
       {/* Centered App Viewport */}
-      <div className={`max-w-md mx-auto min-h-screen w-full overflow-x-clip ${themeMode === 'light' ? 'bg-white text-slate-900 border-slate-200' : 'bg-[#141208] text-slate-100 border-pink-500/25'} relative shadow-2xl shadow-pink-950/40 flex flex-col border-x z-10`}>
+      <div className={`max-w-md mx-auto min-h-screen w-full overflow-x-clip ${themeMode === 'light' ? 'bg-white text-slate-900 border-slate-200' : 'bg-[var(--rf-bg-viewport)] text-slate-100 border-pink-500/25'} relative shadow-2xl shadow-pink-950/40 flex flex-col border-x z-10`}>
         {/* Solution 2: Return to Rox Follow Native App if launched from App/Chrome intent */}
         {showReturnToAppBanner && (
           <div className="bg-gradient-to-r from-pink-600 to-purple-600 text-white px-3 py-2 text-xs flex items-center justify-between shadow-lg sticky top-0 z-50">

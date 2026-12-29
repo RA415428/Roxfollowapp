@@ -58,15 +58,26 @@ export const RainBackground: React.FC<RainBackgroundProps> = ({
     const drops: Drop[] = [];
     const splashes: Splash[] = [];
 
+    // fix30: read the LIVE theme's own colors so the rain always matches
+    // whichever app color theme (A/B/C) the admin currently has selected.
+    const readThemeRgb = (name: string, fallback: string) => {
+      try {
+        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return v ? v.split(/\s+/).join(', ') : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+    const themedRainColors = [
+      `rgba(${readThemeRgb('--rf-pink-300', '237, 197, 90')}, `,
+      `rgba(${readThemeRgb('--rf-pink-500', '196, 134, 15')}, `,
+      `rgba(${readThemeRgb('--rf-rose-400', '214, 146, 63')}, `,
+      `rgba(${readThemeRgb('--rf-purple-400', '173, 125, 63')}, `,
+      'rgba(245, 241, 230, ' // Soft warm neutral, same in every theme
+    ];
+
     const getRainColor = () => {
-      const colors = [
-        'rgba(237, 197, 90, ',  // Gold-300
-        'rgba(196, 134, 15, ',  // Gold-500
-        'rgba(214, 146, 63, ',  // Rose-400
-        'rgba(173, 125, 63, ',  // Purple-400 (copper)
-        'rgba(245, 241, 230, ' // Soft warm ivory
-      ];
-      return colors[Math.floor(Math.random() * colors.length)];
+      return themedRainColors[Math.floor(Math.random() * themedRainColors.length)];
     };
 
     // Initialize raindrops

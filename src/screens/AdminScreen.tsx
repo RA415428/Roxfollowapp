@@ -18,7 +18,8 @@ import {
   CheckCircle2,
   Sparkles,
   CreditCard,
-  CloudRain
+  CloudRain,
+  Palette
 } from 'lucide-react';
 import { ActivityLog, AdminConfig, Order, UserAccount } from '../types';
 import { isUserOnline } from '../utils/storage';
@@ -34,6 +35,7 @@ import { AdminSettings } from '../components/Admin/AdminSettings';
 import { AdminPayment } from '../components/Admin/AdminPayment';
 import { AdminReferrals } from '../components/Admin/AdminReferrals';
 import { AdminAppUpdate } from '../components/Admin/AdminAppUpdate';
+import { AdminAppTheme } from '../components/Admin/AdminAppTheme';
 import { RainBackground } from '../components/RainBackground';
 import { Rocket } from 'lucide-react';
 
@@ -103,6 +105,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({
     { id: 'orders', label: 'Orders', desc: 'Track & sync orders', icon: ShoppingBag, badge: pendingOrdersCount > 0 ? pendingOrdersCount.toString() : undefined },
     { id: 'users', label: 'User Accounts', desc: 'Coins & user status', icon: Users, badge: onlineCount > 0 ? `${onlineCount} Live` : undefined },
     { id: 'app_update', label: 'App Update', desc: 'APK & Force Update', icon: Rocket, badge: config.appUpdate?.enabled ? 'Active' : undefined },
+    { id: 'app_theme', label: 'App Theme', desc: 'Live color theme', icon: Palette },
     { id: 'announcements', label: 'Popup Banner', desc: 'In-app notices', icon: Bell },
     { id: 'settings', label: 'Security & Backup', desc: 'Reset & Passkey', icon: Settings }
   ];
@@ -110,7 +113,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({
   const currentTab = navTabs.find(t => t.id === activeTab) || navTabs[0];
 
   return (
-    <div data-admin-panel="true" className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0d0b05] text-slate-100 font-sans pb-28 select-none relative">
+    <div data-admin-panel="true" className="min-h-screen w-full max-w-full overflow-x-hidden bg-[var(--rf-bg-page)] text-slate-100 font-sans pb-28 select-none relative">
       {/* Live Animated Monsoon Rain Canvas in Admin Background */}
       <RainBackground enabled={isRainEnabled} intensity="monsoon" />
 
@@ -240,6 +243,10 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({
             onUpdateConfig={onUpdateConfig}
             onShowToast={onShowToast}
           />
+        )}
+
+        {activeTab === 'app_theme' && (
+          <AdminAppTheme config={config} onUpdateConfig={onUpdateConfig} />
         )}
 
         {activeTab === 'announcements' && (

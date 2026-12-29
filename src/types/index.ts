@@ -316,6 +316,9 @@ export interface AppUpdateSettings {
 export interface AdminConfig {
   adminPassword: string;
   maintenanceMode: boolean;
+  // Live, instantly-applied app-wide color theme (fix30). 'B' (Gold Premium)
+  // is the default so existing users see no change until an admin picks one.
+  appColorTheme?: 'A' | 'B' | 'C';
   announcement: AnnouncementSettings;
   smmApi: SmmApiSettings;
   ads: AdsSettings;
