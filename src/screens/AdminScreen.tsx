@@ -110,7 +110,7 @@ export const AdminScreen: React.FC<AdminScreenProps> = ({
   const currentTab = navTabs.find(t => t.id === activeTab) || navTabs[0];
 
   return (
-    <div data-admin-panel="true" className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#09030a] text-slate-100 font-sans pb-28 select-none relative">
+    <div data-admin-panel="true" className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#0d0b05] text-slate-100 font-sans pb-28 select-none relative">
       {/* Live Animated Monsoon Rain Canvas in Admin Background */}
       <RainBackground enabled={isRainEnabled} intensity="monsoon" />
 

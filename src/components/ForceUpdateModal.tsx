@@ -100,7 +100,7 @@ export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-pink-500/15 rounded-full blur-3xl pointer-events-none animate-pulse" />
       <div className="absolute bottom-1/4 left-1/2 -translate-x-1/2 w-80 h-80 bg-purple-600/15 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="relative w-full max-w-md bg-gradient-to-b from-slate-900/95 to-[#0b0312]/95 border border-pink-500/30 rounded-3xl p-6 md:p-8 shadow-[0_0_50px_rgba(236,72,153,0.25)] text-center my-auto">
+      <div className="relative w-full max-w-md bg-gradient-to-b from-slate-900/95 to-[#120e06]/95 border border-pink-500/30 rounded-3xl p-6 md:p-8 shadow-[0_0_50px_rgba(230,173,63,0.25)] text-center my-auto">
         
         {/* Preview Close button for admin */}
         {isPreview && onClosePreview && (
@@ -184,7 +184,7 @@ export const ForceUpdateModal: React.FC<ForceUpdateModalProps> = ({
           id="btn-force-update-download"
           onClick={handleDownload}
           disabled={isDownloading}
-          className="w-full py-4 px-6 bg-gradient-to-r from-pink-500 via-purple-600 to-indigo-600 hover:from-pink-400 hover:to-indigo-500 text-white font-black text-sm md:text-base rounded-2xl shadow-[0_0_30px_rgba(236,72,153,0.4)] hover:shadow-[0_0_40px_rgba(236,72,153,0.6)] flex items-center justify-center gap-3 transition-all active:scale-98 cursor-pointer disabled:opacity-75"
+          className="w-full py-4 px-6 bg-gradient-to-r from-pink-500 via-purple-600 to-indigo-600 hover:from-pink-400 hover:to-indigo-500 text-white font-black text-sm md:text-base rounded-2xl shadow-[0_0_30px_rgba(230,173,63,0.4)] hover:shadow-[0_0_40px_rgba(230,173,63,0.6)] flex items-center justify-center gap-3 transition-all active:scale-98 cursor-pointer disabled:opacity-75"
         >
           {isDownloading ? (
             <>

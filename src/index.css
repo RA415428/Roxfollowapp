@@ -10,25 +10,25 @@ html, body { touch-action: manipulation; }
 
 @layer base {
   :root {
-    --bg-page: #080309;
-    --bg-viewport: #0f0512;
-    --bg-card: #19091e;
-    --bg-card-subtle: #240e2b;
-    --border-color: rgba(236, 72, 153, 0.25);
-    --text-primary: #ffffff;
-    --text-secondary: #fce7f3;
-    --text-muted: #cbd5e1;
+    --bg-page: #0a0a0a;
+    --bg-viewport: #141208;
+    --bg-card: #1a1710;
+    --bg-card-subtle: #241f13;
+    --border-color: rgba(201, 162, 39, 0.3);
+    --text-primary: #f5f1e6;
+    --text-secondary: #e8dcb8;
+    --text-muted: #a89a77;
   }
 
   .theme-pink-monsoon {
-    --bg-page: #070208;
-    --bg-viewport: #0e0411;
-    --bg-card: #18081c;
-    --bg-card-subtle: #240c2a;
-    --border-color: rgba(244, 114, 182, 0.3);
-    --text-primary: #ffffff;
-    --text-secondary: #fbcfe8;
-    --text-muted: #cbd5e1;
+    --bg-page: #0a0a0a;
+    --bg-viewport: #141208;
+    --bg-card: #1a1710;
+    --bg-card-subtle: #241f13;
+    --border-color: rgba(201, 162, 39, 0.35);
+    --text-primary: #f5f1e6;
+    --text-secondary: #e8dcb8;
+    --text-muted: #a89a77;
   }
 
   .theme-classic-dark {
@@ -191,7 +191,7 @@ html, body { touch-action: manipulation; }
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(225, 48, 108, 0.6);
+  background: rgba(196, 134, 15, 0.6);
 }
 
 @keyframes pulseGlow {

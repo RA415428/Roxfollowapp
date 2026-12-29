@@ -60,11 +60,11 @@ export const RainBackground: React.FC<RainBackgroundProps> = ({
 
     const getRainColor = () => {
       const colors = [
-        'rgba(244, 114, 182, ', // Pink-400
-        'rgba(236, 72, 153, ',  // Pink-500
-        'rgba(251, 113, 133, ', // Rose-400
-        'rgba(192, 132, 252, ', // Purple-400
-        'rgba(224, 231, 255, '  // Soft water white-cyan
+        'rgba(237, 197, 90, ',  // Gold-300
+        'rgba(196, 134, 15, ',  // Gold-500
+        'rgba(214, 146, 63, ',  // Rose-400
+        'rgba(173, 125, 63, ',  // Purple-400 (copper)
+        'rgba(245, 241, 230, ' // Soft warm ivory
       ];
       return colors[Math.floor(Math.random() * colors.length)];
     };
