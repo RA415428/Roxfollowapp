@@ -17,3 +17,8 @@ dist/
 .fix4-backup-*/
 .devx/
 android/app/debug.keystore
+
+# added by fix29_cleanup2.py
+fix*.py
+*.diagnostic-*
+*.broken-recovery-*
