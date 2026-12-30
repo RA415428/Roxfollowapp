@@ -192,6 +192,40 @@ export function App() {
       // no-op: cosmetic only, never block the app on this
     }
   }, [adminConfig.appColorTheme]);
+
+  // loadUserWallet() only checks for an IST-midnight date rollover once, at mount
+  // (app cold-start/reload). If the app stays open/foregrounded across actual
+  // midnight IST without reloading, the locally-held dailyAdsWatched count would
+  // otherwise never reset live. Poll for the rollover every 60s and reset it
+  // in-place the moment the IST calendar date changes.
+  useEffect(() => {
+    const getISTDateString = (d: Date = new Date()): string => {
+      const istMs = d.getTime() + 5.5 * 60 * 60 * 1000;
+      const ist = new Date(istMs);
+      const y = ist.getUTCFullYear();
+      const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(ist.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+
+    const checkRollover = () => {
+      const todayIST = getISTDateString();
+      setWallet((prev) => {
+        if (prev.lastAdResetDate === todayIST) return prev;
+        const next = { ...prev, dailyAdsWatched: 0, lastAdResetDate: todayIST };
+        try {
+          saveUserWallet(next);
+        } catch {
+          // no-op: in-memory reset already applied via setWallet below
+        }
+        return next;
+      });
+    };
+
+    checkRollover();
+    const intervalId = setInterval(checkRollover, 60000);
+    return () => clearInterval(intervalId);
+  }, []);
   const [verifiedAdminPassword, setVerifiedAdminPassword] = useState<string>('');
   const [wallet, setWallet] = useState<UserWallet>(loadUserWallet);
   const [orders, setOrders] = useState<Order[]>(loadOrders);

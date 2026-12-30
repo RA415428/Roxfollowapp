@@ -259,6 +259,13 @@ void loadAdminConfigFromFirestore().then((remoteConfig) => {
 // Restore durable orders after every server restart.
 void loadOrdersFromFirestore();
 
+// Restore durable users + payment requests after every server restart too -- these
+// two in-memory maps otherwise rely solely on the ephemeral local disk file, which
+// is why the daily ad-reset and 24h payment-expiry sweeps below were silently
+// missing most real records after any Render restart/redeploy.
+void loadUsersFromFirestore();
+void loadPaymentRequestsFromFirestore();
+
 // Serve ads.txt for Google AdSense verification
 app.get('/ads.txt', (req, res) => {
   res.setHeader('Content-Type', 'text/plain');
@@ -1330,6 +1337,104 @@ async function loadOrdersFromFirestore(): Promise<void> {
     console.log(`[ORDERS] Firestore startup recovery complete: ${globalOrders.length}`);
   } catch (error: any) {
     console.warn('[ORDERS] Firestore startup recovery failed:', error?.message || error);
+  }
+}
+
+// Render's free-tier disk is EPHEMERAL: globalUsersMap is otherwise populated only
+// from the local state file, which is wiped on every restart/redeploy. Re-hydrate it
+// from the durable Firestore 'users' collection at boot too, merging by recency
+// (updatedAt / lastSeenAt), exactly like loadOrdersFromFirestore does for orders.
+// Without this, resetDailyAdsIfNewDayIST() silently sees only whichever users
+// happened to still be in the ephemeral file, so most users' daily ad-watch
+// counters never get reset at IST midnight after any server restart.
+async function loadUsersFromFirestore(): Promise<void> {
+  try {
+    const firebaseApp = getFirebaseAdminApp();
+    if (!firebaseApp) return;
+
+    const firestore = getAdminFirestore(firebaseApp);
+    const snapshot = await firestore.collection('users').get();
+
+    const mergedMap: Record<string, any> = { ...globalUsersMap };
+
+    for (const document of snapshot.docs) {
+      const remoteUser = document.data();
+      if (!remoteUser) continue;
+
+      const memberId = String(remoteUser.memberId || document.id);
+      if (!memberId) continue;
+
+      const existing = mergedMap[memberId];
+
+      if (!existing) {
+        mergedMap[memberId] = { ...remoteUser, memberId };
+        continue;
+      }
+
+      const existingTime = Number(existing.updatedAt || existing.lastSeenAt || 0);
+      const remoteTime = Number(remoteUser.updatedAt || remoteUser.lastSeenAt || 0);
+
+      mergedMap[memberId] =
+        remoteTime >= existingTime
+          ? { ...existing, ...remoteUser, memberId }
+          : { ...remoteUser, ...existing, memberId };
+    }
+
+    globalUsersMap = mergedMap;
+    savePersistedState();
+
+    console.log(`[USERS] Firestore startup recovery complete: ${Object.keys(globalUsersMap).length}`);
+  } catch (error: any) {
+    console.warn('[USERS] Firestore startup recovery failed:', error?.message || error);
+  }
+}
+
+// Render's free-tier disk is EPHEMERAL: globalPaymentRequestsMap is otherwise
+// populated only from the local state file, which is wiped on every
+// restart/redeploy. Re-hydrate it from the durable Firestore 'payment_requests'
+// collection at boot too, merging by recency, exactly like loadOrdersFromFirestore
+// does for orders. Without this, expireStalePaymentRequests() silently sees only
+// whichever payment requests happened to still be in the ephemeral file, so most
+// real PENDING requests never get auto-expired after 24 hours.
+async function loadPaymentRequestsFromFirestore(): Promise<void> {
+  try {
+    const firebaseApp = getFirebaseAdminApp();
+    if (!firebaseApp) return;
+
+    const firestore = getAdminFirestore(firebaseApp);
+    const snapshot = await firestore.collection('payment_requests').get();
+
+    const mergedMap: Record<string, any> = { ...globalPaymentRequestsMap };
+
+    for (const document of snapshot.docs) {
+      const remoteReq = document.data();
+      if (!remoteReq) continue;
+
+      const id = String(remoteReq.id || document.id);
+      if (!id) continue;
+
+      const existing = mergedMap[id];
+
+      if (!existing) {
+        mergedMap[id] = { ...remoteReq, id };
+        continue;
+      }
+
+      const existingTime = Number(existing.updatedAt || existing.timestamp || 0);
+      const remoteTime = Number(remoteReq.updatedAt || remoteReq.timestamp || 0);
+
+      mergedMap[id] =
+        remoteTime >= existingTime
+          ? { ...existing, ...remoteReq, id }
+          : { ...remoteReq, ...existing, id };
+    }
+
+    globalPaymentRequestsMap = mergedMap;
+    savePersistedState();
+
+    console.log(`[PAYMENT] Firestore startup recovery complete: ${Object.keys(globalPaymentRequestsMap).length}`);
+  } catch (error: any) {
+    console.warn('[PAYMENT] Firestore startup recovery failed:', error?.message || error);
   }
 }
 
