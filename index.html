@@ -1,7 +1,22 @@
 <!DOCTYPE html>
-<html lang="en" style="background-color:#0f0412;">
+<html lang="en" style="background-color:#0a0a0a;">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // Apply the last-known admin color theme (A/B/C) IMMEDIATELY, synchronously,
+      // before any stylesheet is even requested -- this is what stops the
+      // 1-2 second "Gold Premium flashes before the real theme" issue on slow
+      // connections. src/App.tsx keeps this cache fresh every time the live
+      // admin-selected theme changes. Falls back to 'b' (the current default)
+      // only on a brand-new install where nothing has been cached yet.
+      (function () {
+        try {
+          var saved = localStorage.getItem('rf_color_theme');
+          var theme = (saved === 'a' || saved === 'b' || saved === 'c') ? saved : 'b';
+          document.documentElement.setAttribute('data-color-theme', theme);
+        } catch (e) {}
+      })();
+    </script>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -23,7 +38,7 @@
     <!-- Meta Verification -->
     <meta name="google-adsense-account" content="ca-pub-5869373074081897">
   </head>
-  <body style="background-color:#0f0412;color:#f1f5f9;margin:0;min-height:100vh;" class="bg-slate-950 text-slate-100 font-sans antialiased selection:bg-pink-500 selection:text-white">
+  <body style="background-color:#0a0a0a;color:#f1f5f9;margin:0;min-height:100vh;" class="bg-slate-950 text-slate-100 font-sans antialiased selection:bg-pink-500 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -188,6 +188,9 @@ export function App() {
     try {
       const theme = (adminConfig.appColorTheme || 'B').toLowerCase();
       document.documentElement.setAttribute('data-color-theme', theme);
+      // Keep index.html's pre-paint inline script in sync so the NEXT app open
+      // already applies the correct theme instantly, before any CSS even loads.
+      localStorage.setItem('rf_color_theme', theme);
     } catch {
       // no-op: cosmetic only, never block the app on this
     }

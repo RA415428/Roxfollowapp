@@ -12,6 +12,14 @@ const PAYMENT_VISIBILITY_GRACE_MS = 6 * 60 * 1000;
 function isVisiblePaymentRequest(p: PaymentRequest): boolean {
   if (p.status !== 'PENDING') return true;
   if (p.utrNumber && p.utrNumber.trim() !== '') return true;
+  // A bare FamPay auto-detect QR reservation (created the instant "Buy Now" is
+  // tapped, before any money has changed hands) carries no real signal that the
+  // user ever paid. FamPay deliberately keeps it matchable for a full 24h even
+  // after its 5-minute QR window lapses (see server.ts), so staying PENDING this
+  // long is completely normal even when nothing was ever paid. Never surface it
+  // here purely because time passed -- only once it's auto-approved (handled by
+  // the status check above) or auto-expired after 24h does it leave this limbo.
+  if (typeof p.uniqueAmount === 'number') return false;
   return Date.now() - p.timestamp > PAYMENT_VISIBILITY_GRACE_MS;
 }
 
