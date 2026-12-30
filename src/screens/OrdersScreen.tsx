@@ -16,6 +16,16 @@ const PAYMENT_VISIBILITY_GRACE_MS = 6 * 60 * 1000;
 function isVisiblePaymentRequest(p: PaymentRequest): boolean {
   if (p.status !== 'PENDING') return true;
   if (p.utrNumber && p.utrNumber.trim() !== '') return true;
+  // A bare FamPay auto-detect QR reservation (created the instant "Buy Now" is
+  // tapped, before any money has changed hands) carries no real signal that
+  // payment was ever made. FamPay deliberately keeps it matchable for a full
+  // 24h even after its 5-minute QR window lapses (see server.ts), so staying
+  // PENDING this long is completely normal even when nothing was ever paid.
+  // Don't show it to the user as a confusing "still pending" entry purely
+  // because time passed -- only once it's auto-approved (a real payment was
+  // matched, handled by the status check above) or auto-expired after 24h
+  // does it leave this limbo and appear in the list.
+  if (typeof p.uniqueAmount === 'number') return false;
   return Date.now() - p.timestamp > PAYMENT_VISIBILITY_GRACE_MS;
 }
 
@@ -150,7 +160,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
     return matchesFilter && matchesSearch;
   });
 
-  const pendingPaymentsCount = paymentRequests.filter((p) => p.status === 'PENDING').length;
+  const pendingPaymentsCount = paymentRequests.filter((p) => p.status === 'PENDING' && isVisiblePaymentRequest(p)).length;
 
   const getStatusBadge = (status: OrderStatus) => {
     switch (status) {
@@ -359,7 +369,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                 className={`bg-slate-900 border rounded-xl p-3 space-y-2 shadow-md transition-all ${
                   pay.status === 'APPROVED'
                     ? 'border-emerald-500/40 bg-slate-900'
-                    : pay.status === 'REJECTED'
+                    : pay.status === 'REJECTED' || pay.status === 'EXPIRED'
                     ? 'border-red-500/40 bg-slate-900'
                     : 'border-amber-500/40 bg-slate-900'
                 }`}
@@ -388,6 +398,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   {pay.status === 'REJECTED' && (
                     <span className="bg-red-500/20 text-red-300 border border-red-500/40 px-2 py-0.5 rounded-full text-[9px] font-extrabold flex items-center gap-0.5 shadow-sm">
                       <XCircle className="w-3 h-3 text-red-400" /> REJECTED
+                    </span>
+                  )}
+
+                  {pay.status === 'EXPIRED' && (
+                    <span className="bg-red-500/20 text-red-300 border border-red-500/40 px-2 py-0.5 rounded-full text-[9px] font-extrabold flex items-center gap-0.5 shadow-sm">
+                      <XCircle className="w-3 h-3 text-red-400" /> NOT RECEIVED
                     </span>
                   )}
                 </div>
@@ -446,6 +462,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({
                   <div className="p-2 bg-red-950/40 border border-red-500/30 rounded-lg text-[10px] text-red-200 flex items-center gap-1.5">
                     <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
                     <span>❌ UTR invalid or payment not received. Contact Admin Support.</span>
+                  </div>
+                )}
+
+                {pay.status === 'EXPIRED' && (
+                  <div className="p-2 bg-red-950/40 border border-red-500/30 rounded-lg text-[10px] text-red-200 flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span>❌ Payment nahi mila time ke andar, coins credit nahi hue. Agar aapne payment kiya tha, Admin Support se UTR ke saath contact karein.</span>
                   </div>
                 )}
               </div>
