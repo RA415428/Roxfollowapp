@@ -155,7 +155,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCoins,
   onShowToast
 }) => {
-  const services = useMemo(() => getDynamicServices(pricing), [pricing]);
+  const services = useMemo(() => {
+    const builtIn = getDynamicServices(pricing);
+    const custom: ServiceOption[] = (adminConfig?.customServices || [])
+      .filter((cs) => cs.enabled !== false)
+      .map((cs) => ({
+        id: cs.id,
+        name: cs.name,
+        icon: cs.platform,
+        coinsPerUnit: cs.coinsPer1k / 1000,
+        coinsPer1k: cs.coinsPer1k,
+        minQuantity: cs.minQuantity,
+        maxQuantity: cs.maxQuantity,
+        description: cs.description,
+        smmServiceId: cs.smmServiceId,
+        isCustom: true,
+        platform: cs.platform
+      }));
+    return [...builtIn, ...custom];
+  }, [pricing, adminConfig?.customServices]);
   const [selectedServiceId, setSelectedServiceId] = useState<string>('followers');
   const [targetUrl, setTargetUrl] = useState('');
   
@@ -231,17 +249,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     const orderQty = parsedVal;
 
-    // Check if valid Instagram URL (Posts, Reels, Stories, IGTV, Profile) or Username
+    // Check if valid Instagram URL (Posts, Reels, Stories, IGTV, Profile) or Username.
+    // fix31: custom (non-Instagram) services -- Facebook/WhatsApp/YouTube/Telegram/etc. --
+    // only need a reasonably-shaped link/username, not the Instagram-specific pattern.
     const lowerUrl = cleanedUrl.toLowerCase();
-    const isValidInstagram =
-      cleanedUrl.startsWith('@') ||
-      lowerUrl.includes('instagram.com') ||
-      lowerUrl.includes('instagr.am') ||
-      /^(https?:\/\/)?(www\.)?(instagram\.com|instagr\.am)\/(p|reel|reels|tv|stories|[a-zA-Z0-9_.-]+)/i.test(cleanedUrl);
+    if (selectedService.isCustom) {
+      const looksLikeLink =
+        cleanedUrl.startsWith('@') ||
+        lowerUrl.includes('.') ||
+        lowerUrl.startsWith('http://') ||
+        lowerUrl.startsWith('https://');
+      if (!looksLikeLink) {
+        onShowToast('Please enter a valid link or username');
+        return;
+      }
+    } else {
+      const isValidInstagram =
+        cleanedUrl.startsWith('@') ||
+        lowerUrl.includes('instagram.com') ||
+        lowerUrl.includes('instagr.am') ||
+        /^(https?:\/\/)?(www\.)?(instagram\.com|instagr\.am)\/(p|reel|reels|tv|stories|[a-zA-Z0-9_.-]+)/i.test(cleanedUrl);
 
-    if (!isValidInstagram) {
-      onShowToast('Please enter valid URL');
-      return;
+      if (!isValidInstagram) {
+        onShowToast('Please enter valid URL');
+        return;
+      }
     }
 
     if (!hasEnoughCoins) {
@@ -262,6 +294,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       id: `ORD-${Date.now().toString().slice(-4)}${Math.floor(100 + Math.random() * 899)}`,
       userMemberId: memberId,
       serviceType: selectedService.name,
+      serviceId: selectedService.smmServiceId,
       targetUrl: finalUrl,
       quantity: orderQty,
       coinsSpent: requiredCoins,

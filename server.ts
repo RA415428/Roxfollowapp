@@ -631,31 +631,39 @@ app.post('/api/smm/proxy-order', async (req, res) => {
     let serviceId = order?.serviceId || '';
     let apiKey = settings.globalApiKey;
 
-    const typeLower = (order?.serviceType || '').toLowerCase();
-    if (typeLower.includes('follower')) {
-      serviceId = serviceId || settings.services?.followers?.serviceId;
-      if (settings.services?.followers?.apiKey) apiKey = settings.services.followers.apiKey;
-    } else if (typeLower.includes('like')) {
-      serviceId = serviceId || settings.services?.likes?.serviceId;
-      if (settings.services?.likes?.apiKey) apiKey = settings.services.likes.apiKey;
-    } else if (typeLower.includes('view') || typeLower.includes('reel')) {
-      serviceId = serviceId || settings.services?.views?.serviceId;
-      if (settings.services?.views?.apiKey) apiKey = settings.services.views.apiKey;
-    } else if (typeLower.includes('comment')) {
-      serviceId = serviceId || settings.services?.comments?.serviceId;
-      if (settings.services?.comments?.apiKey) apiKey = settings.services.comments.apiKey;
-    } else if (typeLower.includes('share')) {
-      serviceId = serviceId || settings.services?.shares?.serviceId;
-      if (settings.services?.shares?.apiKey) apiKey = settings.services.shares.apiKey;
-    } else if (typeLower.includes('repost')) {
-      serviceId = serviceId || settings.services?.reposts?.serviceId;
-      if (settings.services?.reposts?.apiKey) apiKey = settings.services.reposts.apiKey;
-    } else if (typeLower.includes('save')) {
-      serviceId = serviceId || settings.services?.saves?.serviceId;
-      if (settings.services?.saves?.apiKey) apiKey = settings.services.saves.apiKey;
-    } else if (typeLower.includes('reach') || typeLower.includes('impression') || typeLower.includes('visit')) {
-      serviceId = serviceId || settings.services?.reach?.serviceId;
-      if (settings.services?.reach?.apiKey) apiKey = settings.services.reach.apiKey;
+    // fix31: only fall back to the legacy follower/like/view/... type match
+    // when the order didn't already bring its own serviceId. This is what
+    // custom services (Facebook/WhatsApp/YouTube/Telegram/etc.) always do,
+    // and skipping this block for them also prevents a per-type apiKey
+    // override from being wrongly applied just because a custom service's
+    // name happens to contain a word like "follower" or "views".
+    if (!serviceId) {
+      const typeLower = (order?.serviceType || '').toLowerCase();
+      if (typeLower.includes('follower')) {
+        serviceId = serviceId || settings.services?.followers?.serviceId;
+        if (settings.services?.followers?.apiKey) apiKey = settings.services.followers.apiKey;
+      } else if (typeLower.includes('like')) {
+        serviceId = serviceId || settings.services?.likes?.serviceId;
+        if (settings.services?.likes?.apiKey) apiKey = settings.services.likes.apiKey;
+      } else if (typeLower.includes('view') || typeLower.includes('reel')) {
+        serviceId = serviceId || settings.services?.views?.serviceId;
+        if (settings.services?.views?.apiKey) apiKey = settings.services.views.apiKey;
+      } else if (typeLower.includes('comment')) {
+        serviceId = serviceId || settings.services?.comments?.serviceId;
+        if (settings.services?.comments?.apiKey) apiKey = settings.services.comments.apiKey;
+      } else if (typeLower.includes('share')) {
+        serviceId = serviceId || settings.services?.shares?.serviceId;
+        if (settings.services?.shares?.apiKey) apiKey = settings.services.shares.apiKey;
+      } else if (typeLower.includes('repost')) {
+        serviceId = serviceId || settings.services?.reposts?.serviceId;
+        if (settings.services?.reposts?.apiKey) apiKey = settings.services.reposts.apiKey;
+      } else if (typeLower.includes('save')) {
+        serviceId = serviceId || settings.services?.saves?.serviceId;
+        if (settings.services?.saves?.apiKey) apiKey = settings.services.saves.apiKey;
+      } else if (typeLower.includes('reach') || typeLower.includes('impression') || typeLower.includes('visit')) {
+        serviceId = serviceId || settings.services?.reach?.serviceId;
+        if (settings.services?.reach?.apiKey) apiKey = settings.services.reach.apiKey;
+      }
     }
 
     if (!serviceId) {
@@ -1701,31 +1709,37 @@ app.post('/api/orders', async (req, res) => {
         let serviceId = targetOrder.serviceId || '';
         let apiKey = globalAdminConfig.smmApi.globalApiKey;
 
-        const typeLower = (targetOrder.serviceType || '').toLowerCase();
-        if (typeLower.includes('follower')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.followers?.serviceId;
-          if (globalAdminConfig.smmApi.services?.followers?.apiKey) apiKey = globalAdminConfig.smmApi.services.followers.apiKey;
-        } else if (typeLower.includes('like')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.likes?.serviceId;
-          if (globalAdminConfig.smmApi.services?.likes?.apiKey) apiKey = globalAdminConfig.smmApi.services.likes.apiKey;
-        } else if (typeLower.includes('view') || typeLower.includes('reel')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.views?.serviceId;
-          if (globalAdminConfig.smmApi.services?.views?.apiKey) apiKey = globalAdminConfig.smmApi.services.views.apiKey;
-        } else if (typeLower.includes('comment')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.comments?.serviceId;
-          if (globalAdminConfig.smmApi.services?.comments?.apiKey) apiKey = globalAdminConfig.smmApi.services.comments.apiKey;
-        } else if (typeLower.includes('share')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.shares?.serviceId;
-          if (globalAdminConfig.smmApi.services?.shares?.apiKey) apiKey = globalAdminConfig.smmApi.services.shares.apiKey;
-        } else if (typeLower.includes('repost')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.reposts?.serviceId;
-          if (globalAdminConfig.smmApi.services?.reposts?.apiKey) apiKey = globalAdminConfig.smmApi.services.reposts.apiKey;
-        } else if (typeLower.includes('save')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.saves?.serviceId;
-          if (globalAdminConfig.smmApi.services?.saves?.apiKey) apiKey = globalAdminConfig.smmApi.services.saves.apiKey;
-        } else if (typeLower.includes('reach') || typeLower.includes('impression') || typeLower.includes('visit')) {
-          serviceId = serviceId || globalAdminConfig.smmApi.services?.reach?.serviceId;
-          if (globalAdminConfig.smmApi.services?.reach?.apiKey) apiKey = globalAdminConfig.smmApi.services.reach.apiKey;
+        // fix31: same guard as /api/smm/proxy-order -- skip the legacy
+        // type-matching fallback entirely once the order already has its
+        // own serviceId (always the case for custom Facebook/WhatsApp/
+        // YouTube/Telegram/etc. services).
+        if (!serviceId) {
+          const typeLower = (targetOrder.serviceType || '').toLowerCase();
+          if (typeLower.includes('follower')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.followers?.serviceId;
+            if (globalAdminConfig.smmApi.services?.followers?.apiKey) apiKey = globalAdminConfig.smmApi.services.followers.apiKey;
+          } else if (typeLower.includes('like')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.likes?.serviceId;
+            if (globalAdminConfig.smmApi.services?.likes?.apiKey) apiKey = globalAdminConfig.smmApi.services.likes.apiKey;
+          } else if (typeLower.includes('view') || typeLower.includes('reel')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.views?.serviceId;
+            if (globalAdminConfig.smmApi.services?.views?.apiKey) apiKey = globalAdminConfig.smmApi.services.views.apiKey;
+          } else if (typeLower.includes('comment')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.comments?.serviceId;
+            if (globalAdminConfig.smmApi.services?.comments?.apiKey) apiKey = globalAdminConfig.smmApi.services.comments.apiKey;
+          } else if (typeLower.includes('share')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.shares?.serviceId;
+            if (globalAdminConfig.smmApi.services?.shares?.apiKey) apiKey = globalAdminConfig.smmApi.services.shares.apiKey;
+          } else if (typeLower.includes('repost')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.reposts?.serviceId;
+            if (globalAdminConfig.smmApi.services?.reposts?.apiKey) apiKey = globalAdminConfig.smmApi.services.reposts.apiKey;
+          } else if (typeLower.includes('save')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.saves?.serviceId;
+            if (globalAdminConfig.smmApi.services?.saves?.apiKey) apiKey = globalAdminConfig.smmApi.services.saves.apiKey;
+          } else if (typeLower.includes('reach') || typeLower.includes('impression') || typeLower.includes('visit')) {
+            serviceId = serviceId || globalAdminConfig.smmApi.services?.reach?.serviceId;
+            if (globalAdminConfig.smmApi.services?.reach?.apiKey) apiKey = globalAdminConfig.smmApi.services.reach.apiKey;
+          }
         }
 
         if (!serviceId) {

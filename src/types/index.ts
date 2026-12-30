@@ -166,6 +166,27 @@ export interface ServiceOption {
   minQuantity: number;
   maxQuantity: number;
   description: string;
+  // fix31: present only for admin-added custom services (Facebook/WhatsApp/
+  // YouTube/Telegram/Instagram/Twitter etc). When set, orders carry this as
+  // Order.serviceId so the server forwards straight to this SMM service,
+  // skipping the legacy follower/like/view/... type-matching entirely.
+  smmServiceId?: string;
+  isCustom?: boolean;
+  platform?: string;
+}
+
+// fix31: an admin-defined custom service (not one of the built-in 8 types).
+export interface CustomServiceDef {
+  id: string;
+  platform: 'facebook' | 'whatsapp' | 'youtube' | 'telegram' | 'instagram' | 'twitter';
+  name: string;
+  description: string;
+  smmServiceId: string;
+  coinsPer1k: number;
+  minQuantity: number;
+  maxQuantity: number;
+  enabled: boolean;
+  createdAt: number;
 }
 
 export interface SmmServiceConfig {
@@ -328,6 +349,8 @@ export interface AdminConfig {
   paymentSettings?: PaymentSettings;
   branchSettings?: BranchSettings;
   appUpdate?: AppUpdateSettings;
+  // fix31: admin-added custom services (Facebook/WhatsApp/YouTube/Telegram/...).
+  customServices?: CustomServiceDef[];
   lastUpdated?: number;
   // Internal bookkeeping: the last IST (Asia/Kolkata) calendar date on which every
   // user's dailyAdsWatched counter was automatically reset to 0. Not shown in any UI.
