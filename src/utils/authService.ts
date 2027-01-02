@@ -611,7 +611,14 @@ export async function handleFirestoreEmailSignUp(
     };
   } catch (e: any) {
     console.error('Firestore fallback signup error:', e);
-    return { success: false, error: e?.message || 'Registration failed. Please try again.' };
+    const rawMsg = String(e?.message || '');
+    const isPermissionIssue = e?.code === 'permission-denied' || /missing or insufficient permissions/i.test(rawMsg);
+    return {
+      success: false,
+      error: isPermissionIssue
+        ? 'Registration abhi is tarah se possible nahi hai. Kripya Google se sign up karein, ya thodi der baad try karein.'
+        : (rawMsg || 'Registration failed. Please try again.')
+    };
   }
 }
 
@@ -724,7 +731,15 @@ export async function handleFirestoreEmailSignIn(
       lastSeenAt: Date.now()
     };
 
-    await setDoc(userDocRef, updatePayload, { merge: true });
+    // Best-effort sync only -- the password has ALREADY been verified correct
+    // above, so a denied Firestore write here (e.g. rules no longer allow an
+    // unauthenticated client to write /users/{memberId}) must never turn an
+    // already-correct password into a reported sign-in failure.
+    try {
+      await setDoc(userDocRef, updatePayload, { merge: true });
+    } catch (syncErr) {
+      console.warn('Non-fatal: could not sync online-status to Firestore users doc:', syncErr);
+    }
 
     window.dispatchEvent(new Event('instaboost_wallet_updated'));
     window.dispatchEvent(new Event('instaboost_orders_updated'));
@@ -842,6 +857,8 @@ export async function signInWithEmail(
       errMsg = 'Incorrect email or password. Please try again.';
     } else if (err.code === 'auth/too-many-requests') {
       errMsg = 'Access temporarily blocked due to many failed attempts. Reset your password or try again later.';
+    } else if (err.code === 'permission-denied' || /missing or insufficient permissions/i.test(String(err?.message || ''))) {
+      errMsg = 'Incorrect email or password. Please try again.';
     } else if (err.message) {
       errMsg = err.message.replace(/^Firebase:\s*(Error\s*\([^)]+\):?)?\s*/i, '');
     }
@@ -970,24 +987,33 @@ export async function verifyResetOTPAndSetPassword(
         return { success: false, message: 'Email delivery failed. The backend could not send the email — please check server mail configuration.' };
       }
       if (data.success) {
-        // Also update Firestore email_accounts for synchronization
-        const safeDocKey = normalizedEmail.replace(/[^a-z0-9]/g, '_');
-        const accountDocRef = doc(db, 'email_accounts', safeDocKey);
-        const accountSnap = await getDoc(accountDocRef);
-        const existingData = accountSnap.exists() ? accountSnap.data() : {};
-        const isOwnerUser = normalizedEmail === 'nayakhardayal4@gmail.com';
-        const memberId = existingData.memberId || Math.floor(100000 + Math.random() * 900000).toString();
+        // Also update Firestore email_accounts for synchronization. This is a
+        // best-effort secondary sync -- the backend (Admin SDK, bypasses
+        // Firestore rules) has ALREADY reset the real password by this point,
+        // so a failure here (e.g. Firestore rules denying this collection to
+        // an unauthenticated client) must never turn an already-successful
+        // password reset into a reported failure.
+        try {
+          const safeDocKey = normalizedEmail.replace(/[^a-z0-9]/g, '_');
+          const accountDocRef = doc(db, 'email_accounts', safeDocKey);
+          const accountSnap = await getDoc(accountDocRef);
+          const existingData = accountSnap.exists() ? accountSnap.data() : {};
+          const isOwnerUser = normalizedEmail === 'nayakhardayal4@gmail.com';
+          const memberId = existingData.memberId || Math.floor(100000 + Math.random() * 900000).toString();
 
-        await setDoc(accountDocRef, {
-          ...existingData,
-          email: normalizedEmail,
-          password: newPassword,
-          memberId,
-          role: isOwnerUser ? 'owner' : (existingData.role || 'user'),
-          isAdmin: isOwnerUser ? true : Boolean(existingData.isAdmin),
-          isOwner: isOwnerUser ? true : Boolean(existingData.isOwner),
-          updatedAt: Date.now()
-        }, { merge: true });
+          await setDoc(accountDocRef, {
+            ...existingData,
+            email: normalizedEmail,
+            password: newPassword,
+            memberId,
+            role: isOwnerUser ? 'owner' : (existingData.role || 'user'),
+            isAdmin: isOwnerUser ? true : Boolean(existingData.isAdmin),
+            isOwner: isOwnerUser ? true : Boolean(existingData.isOwner),
+            updatedAt: Date.now()
+          }, { merge: true });
+        } catch (syncErr) {
+          console.warn('Non-fatal: could not sync reset password to email_accounts:', syncErr);
+        }
 
         return {
           success: true,
@@ -1054,9 +1080,13 @@ export async function verifyResetOTPAndSetPassword(
     };
   } catch (err: any) {
     console.error('Verify OTP and reset password error:', err);
+    const rawMsg = String(err?.message || '');
+    const isPermissionIssue = err?.code === 'permission-denied' || /missing or insufficient permissions/i.test(rawMsg);
     return {
       success: false,
-      message: err.message || 'Failed to verify code and reset password.'
+      message: isPermissionIssue
+        ? 'Password reset abhi process nahi ho paya. Kripya thodi der baad dobara try karein ya Support se sampark karein.'
+        : (rawMsg || 'Failed to verify code and reset password.')
     };
   }
 }
@@ -1126,6 +1156,8 @@ export async function resetPasswordWithEmail(email: string, newPassword?: string
       errMsg = 'No account found with this email address.';
     } else if (err.code === 'auth/invalid-email') {
       errMsg = 'Invalid email address format.';
+    } else if (err.code === 'permission-denied' || /missing or insufficient permissions/i.test(String(err?.message || ''))) {
+      errMsg = 'Password reset abhi process nahi ho paya. Kripya thodi der baad dobara try karein ya Support se sampark karein.';
     } else if (err.message) {
       errMsg = err.message.replace(/^Firebase:\s*(Error\s*\([^)]+\):?)?\s*/i, '');
     }
