@@ -836,10 +836,26 @@ export async function signInWithEmail(
     try {
       const userCredential = await signInWithEmailAndPassword(auth, normalizedEmail, password);
       if (userCredential && userCredential.user) {
-        return await handleFirebaseAuthUser(userCredential.user, customWelcomeBonus);
+        try {
+          return await handleFirebaseAuthUser(userCredential.user, customWelcomeBonus);
+        } catch (syncErr: any) {
+          // A real Firebase Auth sign-in has ALREADY succeeded at this point -- the
+          // password was correct. Never mask that with the legacy "No account found,
+          // please sign up" fallback message below; surface the real reason instead.
+          console.error('handleFirebaseAuthUser failed after a successful Firebase Auth sign-in:', syncErr);
+          const rawMsg = String(syncErr?.message || '');
+          const isPermissionIssue = syncErr?.code === 'permission-denied' || /missing or insufficient permissions/i.test(rawMsg);
+          return {
+            success: false,
+            error: isPermissionIssue
+              ? 'Sign in sahi hua (password correct tha), lekin account data save karte waqt permission error aayi: users-sync-permission-denied. Developer ko yahi message bhejein.'
+              : (rawMsg || 'Sign in succeeded but your account data could not be loaded. Please try again.')
+          };
+        }
       }
     } catch (firebaseErr: any) {
-      // Always verify against Firestore accounts database
+      // Only reached when signInWithEmailAndPassword ITSELF failed (wrong password,
+      // or no such Firebase Auth account at all) -- safe to try the legacy fallback.
       const fsResult = await handleFirestoreEmailSignIn(normalizedEmail, password, customWelcomeBonus);
       if (fsResult.success) {
         return fsResult;
