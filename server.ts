@@ -530,6 +530,38 @@ app.post('/api/auth/send-otp', async (req, res) => {
   }
 });
 
+// Check whether an email is a registered app user. Used by the sign-in screen to
+// show an accurate "email not registered" vs "wrong password" message -- modern
+// Firebase Auth deliberately no longer distinguishes the two in its client-side
+// error codes (an anti-enumeration security design), so the client asks this
+// backend endpoint instead, reusing the same registered-user check send-otp uses.
+app.post('/api/auth/check-email', async (req, res) => {
+  try {
+    const { email } = req.body || {};
+    if (!email || typeof email !== 'string' || !email.includes('@')) {
+      return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const isOwner = normalizedEmail === 'nayakhardayal4@gmail.com';
+
+    let isUserRegistered = isOwner;
+    if (!isUserRegistered) {
+      for (const memberId of Object.keys(globalUsersMap)) {
+        if (globalUsersMap[memberId]?.email?.toLowerCase() === normalizedEmail) {
+          isUserRegistered = true;
+          break;
+        }
+      }
+    }
+
+    return res.json({ success: true, exists: isUserRegistered });
+  } catch (err: any) {
+    console.error('Check email error:', err);
+    return res.status(500).json({ success: false, error: err.message || 'Failed to check email.' });
+  }
+});
+
 // 2. Verify OTP Endpoint (Step 2 Verification)
 app.post('/api/auth/verify-otp', async (req, res) => {
   try {

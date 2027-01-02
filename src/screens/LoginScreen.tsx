@@ -647,7 +647,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           )}
         </div>
         <p className="text-[9.5px] text-slate-400 font-mono">
-          ROX FOLLOW v3.6.0 • Secure Cloud
+          ROX FOLLOW v1.0.3 • Secure Cloud
         </p>
       </div>
     </div>

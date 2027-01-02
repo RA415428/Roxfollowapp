@@ -866,11 +866,24 @@ export async function signInWithEmail(
       // Neither the real Firebase Auth check nor the legacy Firestore-only fallback
       // could confirm this email+password combination. Modern Firebase deliberately
       // no longer distinguishes "wrong password" from "no such account" in its error
-      // codes (an anti-enumeration security change), so we genuinely cannot tell the
-      // two apart here -- and wrongly telling someone who IS already registered to
-      // "create a new account" just sends them into a confusing dead end (sign-up
-      // then correctly replies that the email is already registered). Show the
-      // message that is accurate either way instead.
+      // codes (an anti-enumeration security change), so ask our own backend -- which
+      // CAN safely tell the two apart -- for a precise message instead of guessing.
+      try {
+        const checkRes = await fetch(getApiUrl('/api/auth/check-email'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: normalizedEmail })
+        });
+        const checkData = await checkRes.json();
+        if (checkData?.success) {
+          if (!checkData.exists) {
+            return { success: false, error: 'This email ID is not registered. Please sign up first.' };
+          }
+          return { success: false, error: 'Wrong password. Please check your password.' };
+        }
+      } catch (checkErr) {
+        console.warn('check-email lookup failed, falling back to a generic message:', checkErr);
+      }
       return {
         success: false,
         error: 'Incorrect email or password. Agar account nahi bana hai, to "Create New Account" select karke sign up karein.'
